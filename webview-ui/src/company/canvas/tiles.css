@@ -510,14 +510,98 @@
 .cv-tile-what summary:hover {
   color: var(--color-text);
 }
-.cv-tile-what summary svg {
+.cv-tile-what > summary > svg {
   width: 12px;
   height: 12px;
   margin-right: 4px;
   vertical-align: -1px;
 }
-.cv-tile-what[open] summary svg {
+.cv-tile-what[open] > summary > svg {
   rotate: 90deg;
+}
+/* What moves, and what most of the rest waits for: a line each, under how far the whole is. */
+.cv-tile-what summary small {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* How far and how many wait is never cut off. */
+.cv-tile-what .cv-parted {
+  white-space: normal;
+}
+/* Zoomed out, what moves and what waits is still read. */
+.board-canvas[data-tiny='true'] .cv-tile-what summary small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 26px;
+  white-space: normal;
+}
+/* Parts that wait for one thing: it is said once, and they open below it. */
+.cv-held > summary {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  list-style: none;
+  cursor: pointer;
+}
+.cv-held > summary::-webkit-details-marker {
+  display: none;
+}
+.cv-held > summary > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cv-tasks .cv-held > summary {
+  padding: 7px 8px;
+  border-radius: 10px;
+  color: var(--color-text-secondary);
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.cv-tasks .cv-held > summary:hover {
+  background: var(--color-hover);
+}
+.cv-tasks .cv-held > .cv-task-row {
+  margin-left: 16px;
+}
+.cv-tile-list li > .cv-held {
+  flex: 1;
+  min-width: 0;
+}
+.cv-tile-list li > .cv-held > summary {
+  gap: 6px;
+}
+.cv-tile-list .cv-tile-list {
+  max-height: none;
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+.cv-head {
+  margin: 0 6px 4px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+:is(.cv-quiet, .cv-twins) {
+  margin-left: 6px;
+  font-style: normal;
+  white-space: nowrap;
+}
+.cv-quiet {
+  color: var(--color-text-secondary);
+}
+.cv-ran {
+  white-space: nowrap;
+}
+.cv-quiet::before {
+  content: '◦ ';
+}
+.cv-twins {
+  color: var(--color-status-permission);
 }
 /* Open it still leaves the text most of the tile. */
 .cv-tile-list {
@@ -1317,4 +1401,8 @@
   .cv-tile-leaves {
     animation-timing-function: steps(5);
   }
+}
+/* The small card has a line to spare while work runs: how many wait is not cut off. */
+.cv-lead .cv-meta .cv-state {
+  white-space: normal;
 }

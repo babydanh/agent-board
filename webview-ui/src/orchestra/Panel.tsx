@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -15,8 +16,9 @@ import type {
   OrchestraJob,
   OrchestraLogLine,
 } from '../../../core/src/orchestra.js';
-import { plain } from '../company/canvas/plain.js';
+import { BOLD, plain } from '../company/canvas/plain.js';
 import { Talk } from '../company/canvas/Talk.js';
+import { unplaced } from '../company/canvas/tasks.js';
 import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
 import { draftKey } from './client.js';
@@ -106,7 +108,14 @@ interface ChatRowProps {
 const ChatRow = memo(function ChatRow({ item, job, orchestraId, onOpen }: ChatRowProps) {
   if (item.kind !== 'job') {
     const look = { user: 'u', text: 'r', error: 'r err' }[item.kind];
-    return <div className={look}>{item.text}</div>;
+    // Said by the agent in markdown; what the user typed stands as typed.
+    const said =
+      item.kind === 'text'
+        ? item.text
+            .split(BOLD)
+            .map((part, at) => (at % 2 ? <strong key={at}>{part}</strong> : part))
+        : item.text;
+    return <div className={look}>{said}</div>;
   }
   if (!job) return null;
   const line =
@@ -387,7 +396,14 @@ interface PanelProps {
   actions?: ReactNode;
 }
 
-export function Panel({ orchestra: o, job, onOpen, onClose, watch, actions }: PanelProps) {
+export function Panel({ orchestra, job: picked, onOpen, onClose, watch, actions }: PanelProps) {
+  const all = useOrchestra((s) => s.orchestras);
+  // A part whose worker has no program yet waits, here as on the canvas.
+  const o = useMemo(
+    () => unplaced(all).find((one) => one.id === orchestra.id) ?? orchestra,
+    [all, orchestra],
+  );
+  const job = picked && (o.jobs.find((one) => one.id === picked.id) ?? picked);
   const close = useRef<HTMLButtonElement>(null);
   const key = `${o.id}/${job?.id ?? ''}`;
   useEffect(() => close.current?.focus({ preventScroll: true }), [key]);

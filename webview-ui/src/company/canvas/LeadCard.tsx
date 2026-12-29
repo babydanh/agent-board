@@ -11,6 +11,8 @@ import { sameValue } from './canvasSame.js';
 
 interface Props {
   face: CanvasFace;
+  /** How far the work it gave is; it stands where only "so many run" would. */
+  progress?: string;
   box: Box;
   readOnly: boolean;
   onOpen: (face: CanvasFace) => void;
@@ -21,7 +23,7 @@ interface Props {
 }
 
 export const LeadCard = memo(function LeadCard(props: Props) {
-  const { face, box, readOnly, onOpen, onHalt, onToggle } = props;
+  const { face, progress, box, readOnly, onOpen, onHalt, onToggle } = props;
   const tier = face.tier ?? 'Điều phối';
   const kids = face.kids ?? [];
   const running = kids.filter((kid) => kid.state === 'run').length;
@@ -33,7 +35,7 @@ export const LeadCard = memo(function LeadCard(props: Props) {
   const stuck = kids.some(
     (kid) => kid.state === 'ask' || (kid.state === 'failed' && face.mood === 'work'),
   );
-  const busy = running > 0 ? `${running} con đang chạy` : face.stateLabel;
+  const busy = progress ?? (running > 0 ? `${running} con đang chạy` : face.stateLabel);
   const said = own ? face.stateLabel : stuck ? 'chờ bạn' : busy;
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;

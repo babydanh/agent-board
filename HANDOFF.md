@@ -1,3 +1,9 @@
+# HANDOFF: Orchestra, ghép hai phần làm trên cloud (29/12/2026)
+
+Ghép `cloud/danh4-az-engine` (phần máy) và `cloud/danh3-az-page` (giao diện) vào `feat/orchestra`. Dưới đây là hai bàn giao gốc, giữ nguyên.
+
+---
+
 # HANDOFF: az-engine (Orchestra, phần máy)
 
 Bàn giao cũ của việc khác (Agent Board, 10/2026) từng nằm ở file này: `git show f8a56af0:HANDOFF.md`.
@@ -18,11 +24,11 @@ Xong cả 5 mục, nhánh `cloud/danh4-az-engine`, chỉ commit tại máy, chư
 
 Lệnh kiểm (chạy trong `rust/`, Linux, Rust 1.100.1):
 
-| Lệnh | Mã thoát |
-|---|---|
-| `cargo fmt --all --check` | 0 |
-| `cargo clippy -p pa-orchestra -p pa-server --all-targets -- -D warnings` | 0 |
-| `cargo test -p pa-orchestra -p pa-server --no-fail-fast` | 101: 991 đạt, 1 hỏng |
+| Lệnh                                                                     | Mã thoát             |
+| ------------------------------------------------------------------------ | -------------------- |
+| `cargo fmt --all --check`                                                | 0                    |
+| `cargo clippy -p pa-orchestra -p pa-server --all-targets -- -D warnings` | 0                    |
+| `cargo test -p pa-orchestra -p pa-server --no-fail-fast`                 | 101: 991 đạt, 1 hỏng |
 
 Test hỏng duy nhất: `pa-server --test orchestra_routine`. Nó hỏng y hệt ở a7bc18863 (đã build riêng ở thư mục khác để chắc). Thợ giả làm xong quá nhanh nên bài test không kịp thấy trạng thái "running". Không sửa vì ngoài phạm vi.
 
@@ -51,33 +57,110 @@ Agent soát diff: không có P0, 2 P1, 4 P2, 4 P3. Đã sửa hết, trừ một
 
 Số dòng theo commit 02a533d9, đường dẫn tính từ `rust/crates/pa-orchestra/src/`.
 
-| # | Chỗ | Lỗi | Loại |
-|---|---|---|---|
-| 1 | `conductor/assign.rs:122`, `:172` | Việc nặng chưa có chương trình vẫn giữ lượt nặng và bị nêu là "máy đang chạy việc nặng" | đói, sai trạng thái |
-| 2 | `conductor/assign.rs:122`, `service/tree.rs:303` | Tổng giao phần "heavy" cho dự án: dự án giữ lượt nặng tới khi thợ xong, thợ làm phần nặng lại chờ dự án: khoá chết | treo |
-| 3 | `conductor/seats.rs:55` | Bỏ (1) thì hai việc nặng đang chờ chỗ có thể cùng được chỗ: chỗ phải xét lượt nặng | hệ quả của 1 |
-| 4 | `service/tree.rs:291` | Lượt dùng chung thư mục đi theo thứ tự danh sách, không theo ai chờ lâu | đói |
-| 5 | `service/tree.rs:304`, `conductor/assign.rs:487` | Việc nhẹ vượt việc nặng không giới hạn, và đổi chỗ cả lúc thợ đang bận: việc nặng mất lượt mãi | đói |
-| 6 | `conductor/assign.rs:185-190` | Không nói lý do khi: chờ lượt nặng, thư mục có thợ khác, thợ còn phần ở máy khác, thợ đang hỏi hoặc bận, đứng sau việc khác, chờ bấm Chạy, chờ máy | không lý do |
-| 7 | `conductor/assign.rs:186` | "X đang làm Y" trong khi Y còn chờ chỗ | sai trạng thái |
-| 8 | `service/tree.rs:281-283` | Phần "add" ghép vào việc còn chờ chỗ bị ghi là đang chạy ngay | sai trạng thái |
-| 9 | `service/tree.rs:350` | Mở lại app (hoặc bản lưu cũ): phần ghi "run" mà thợ còn chờ chỗ thì vẫn hiện đang chạy | sai trạng thái |
-| 10 | `service/tree.rs:298` | Dừng một phần chưa có chương trình không trả việc gì để làm: vòng lặp dừng, thợ đứng trước trong danh sách chờ thư mục đó không được gọi tới lần có tin sau | treo |
-| 11 | `service/tree.rs:171`, `:326` | Đủ 12 thợ: phần của dự án không có ai nhận, không báo, chờ mãi; chỉ Tổng được báo | treo |
-| 12 | `conductor.rs:1751` | Chương trình vừa thoát tự mở lại, không xét chỗ: chen trước thợ chờ lâu hơn | đói |
-| 13 | `conductor.rs:2308` | Mất phiên cũ lúc mở lại: phiên mới chỉ nghe "làm tiếp việc đang dở", không biết việc gì | mất việc |
-| 14 | `service/tree.rs:279`, `conductor/assign.rs:418` | Phần ghép không có giờ nhận (0): khi nó thành việc chính thì được coi là chờ lâu nhất | đói |
-| 15 | `conductor.rs:2108` | Giao lại đúng việc còn mở: không ai nói cho nhạc trưởng biết | làm hai lần |
-| 16 | `conductor/watch.rs:35` | Thợ đứng giữa lượt không có dấu hiệu gì: không ai được báo | treo |
-| 17 | `conductor/assign.rs:172` | Việc nặng đang chờ người dùng trả lời vẫn được nói là "đang chạy" | sai trạng thái |
-| 18 | `service/overview.rs:78` | `read_work` ghi thợ "đang làm" khi thợ còn chờ chỗ | sai trạng thái |
-| 19 | `service.rs:1333` | Trạng thái đổi lúc chia chỗ không được lưu ngay | sai sau khi tắt đột ngột |
-| 20 | `conductor.rs:388` | "Giữ máy thức" không tính việc của thợ: máy ngủ giữa việc | treo |
-| 21 | `conductor/assign.rs:608` | Đóng app giữa lượt, thợ làm tiếp và xong nhưng báo cáo bị bỏ, phần hiện là hỏng | sai trạng thái, làm hai lần |
-| 22 | `conductor/assign.rs:338` | Việc nặng ghép "add" vào việc nhẹ chạy cùng lúc với việc nặng khác | sai lượt |
-| 23 | `service/tree.rs:291` | Việc nặng cần cả lượt nặng lẫn thư mục chung: hai thứ không bao giờ trống cùng lúc | đói |
+| #   | Chỗ                                              | Lỗi                                                                                                                                                         | Loại                        |
+| --- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| 1   | `conductor/assign.rs:122`, `:172`                | Việc nặng chưa có chương trình vẫn giữ lượt nặng và bị nêu là "máy đang chạy việc nặng"                                                                     | đói, sai trạng thái         |
+| 2   | `conductor/assign.rs:122`, `service/tree.rs:303` | Tổng giao phần "heavy" cho dự án: dự án giữ lượt nặng tới khi thợ xong, thợ làm phần nặng lại chờ dự án: khoá chết                                          | treo                        |
+| 3   | `conductor/seats.rs:55`                          | Bỏ (1) thì hai việc nặng đang chờ chỗ có thể cùng được chỗ: chỗ phải xét lượt nặng                                                                          | hệ quả của 1                |
+| 4   | `service/tree.rs:291`                            | Lượt dùng chung thư mục đi theo thứ tự danh sách, không theo ai chờ lâu                                                                                     | đói                         |
+| 5   | `service/tree.rs:304`, `conductor/assign.rs:487` | Việc nhẹ vượt việc nặng không giới hạn, và đổi chỗ cả lúc thợ đang bận: việc nặng mất lượt mãi                                                              | đói                         |
+| 6   | `conductor/assign.rs:185-190`                    | Không nói lý do khi: chờ lượt nặng, thư mục có thợ khác, thợ còn phần ở máy khác, thợ đang hỏi hoặc bận, đứng sau việc khác, chờ bấm Chạy, chờ máy          | không lý do                 |
+| 7   | `conductor/assign.rs:186`                        | "X đang làm Y" trong khi Y còn chờ chỗ                                                                                                                      | sai trạng thái              |
+| 8   | `service/tree.rs:281-283`                        | Phần "add" ghép vào việc còn chờ chỗ bị ghi là đang chạy ngay                                                                                               | sai trạng thái              |
+| 9   | `service/tree.rs:350`                            | Mở lại app (hoặc bản lưu cũ): phần ghi "run" mà thợ còn chờ chỗ thì vẫn hiện đang chạy                                                                      | sai trạng thái              |
+| 10  | `service/tree.rs:298`                            | Dừng một phần chưa có chương trình không trả việc gì để làm: vòng lặp dừng, thợ đứng trước trong danh sách chờ thư mục đó không được gọi tới lần có tin sau | treo                        |
+| 11  | `service/tree.rs:171`, `:326`                    | Đủ 12 thợ: phần của dự án không có ai nhận, không báo, chờ mãi; chỉ Tổng được báo                                                                           | treo                        |
+| 12  | `conductor.rs:1751`                              | Chương trình vừa thoát tự mở lại, không xét chỗ: chen trước thợ chờ lâu hơn                                                                                 | đói                         |
+| 13  | `conductor.rs:2308`                              | Mất phiên cũ lúc mở lại: phiên mới chỉ nghe "làm tiếp việc đang dở", không biết việc gì                                                                     | mất việc                    |
+| 14  | `service/tree.rs:279`, `conductor/assign.rs:418` | Phần ghép không có giờ nhận (0): khi nó thành việc chính thì được coi là chờ lâu nhất                                                                       | đói                         |
+| 15  | `conductor.rs:2108`                              | Giao lại đúng việc còn mở: không ai nói cho nhạc trưởng biết                                                                                                | làm hai lần                 |
+| 16  | `conductor/watch.rs:35`                          | Thợ đứng giữa lượt không có dấu hiệu gì: không ai được báo                                                                                                  | treo                        |
+| 17  | `conductor/assign.rs:172`                        | Việc nặng đang chờ người dùng trả lời vẫn được nói là "đang chạy"                                                                                           | sai trạng thái              |
+| 18  | `service/overview.rs:78`                         | `read_work` ghi thợ "đang làm" khi thợ còn chờ chỗ                                                                                                          | sai trạng thái              |
+| 19  | `service.rs:1333`                                | Trạng thái đổi lúc chia chỗ không được lưu ngay                                                                                                             | sai sau khi tắt đột ngột    |
+| 20  | `conductor.rs:388`                               | "Giữ máy thức" không tính việc của thợ: máy ngủ giữa việc                                                                                                   | treo                        |
+| 21  | `conductor/assign.rs:608`                        | Đóng app giữa lượt, thợ làm tiếp và xong nhưng báo cáo bị bỏ, phần hiện là hỏng                                                                             | sai trạng thái, làm hai lần |
+| 22  | `conductor/assign.rs:338`                        | Việc nặng ghép "add" vào việc nhẹ chạy cùng lúc với việc nặng khác                                                                                          | sai lượt                    |
+| 23  | `service/tree.rs:291`                            | Việc nặng cần cả lượt nặng lẫn thư mục chung: hai thứ không bao giờ trống cùng lúc                                                                          | đói                         |
 
 Đã xem, không phải lỗi: phần đứng sau phần hỏng (`give_up_after`), xoá thợ đang có việc (`end_jobs_of`),
 thư nhạc trưởng gửi thợ (`hear`, từ chối khi không còn ai giữ), tin chưa tới (`News`, gửi lại hai lần), phần ở
 máy khác mất liên lạc (`lost_contact` lúc mở app), kế hoạch chờ lúc tắt app (được xét lại khi máy chủ mở, `reconcile`),
 bộ nhớ thấp (không giữ thợ; phần của agent con có ghi lý do và được gọi lại mỗi giây).
+
+---
+
+# Handoff: canvas — nhìn 5 giây biết cái gì chạy, cái gì chờ, xong tới đâu (lane PAGE)
+
+Cập nhật: 2026-12-29 · Claude Code trên máy cloud danh3 · nhánh `cloud/danh3-az-page` · chỉ commit trong máy, **chưa push**
+
+## Mục tiêu
+
+Người dùng nhìn canvas 5 giây là biết, với mỗi nhạc trưởng: cái gì đang chạy thật, cái gì chờ và chờ gì, cả việc xong tới đâu. Lane này chỉ sửa `webview-ui/**`.
+
+## Trạng thái
+
+Cả 6 mục đã làm, có test:
+
+1. Phần `run` mà thợ chưa có chương trình (`queued`) hiện là chờ ("chờ chỗ chạy") ở danh sách, ô terminal, thẻ canvas và khung chat bên phải (`unplaced()` trong `company/canvas/tasks.ts`). Engine gửi `wait` + `waits` cũng hiện đúng.
+2. Dòng đầu: `xong/tổng`, rồi "N chạy · N chờ · N hỏng · +N mới". Không đếm phần đã dừng, và phần hỏng đã được giao lại (cùng tên, đang mở hoặc đã xong).
+3. Phần chờ gộp theo lý do, lý do nói một lần, bấm để mở.
+4. Phần đang chạy ghi đã chạy bao lâu, n/m bước, "im N phút" khi thợ không hiện gì mới từ 15 phút.
+5. Cùng tên mà mở hơn một lần: "trùng N", nhóm chờ ghi "có trùng". Bỏ bằng nút × có sẵn.
+6. `**đậm**` trong khung chat bên phải hiện đậm (tách chuỗi thành phần tử React, không chèn HTML).
+
+Ngoài yêu cầu: thẻ nhỏ (màn hẹp) ghi `xong/tổng · chạy · chờ` thay cho "N con đang chạy".
+
+## Đã thử
+
+| Cách                                      | Kết quả                                                               | Vì sao                                           |
+| ----------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------ |
+| Đổi `run` → `wait` chỉ trong `taskGroups` | thẻ con trên canvas vẫn ghi "đang chạy"                               | đổi tại nguồn (`useConductors`) và trong `Panel` |
+| Dòng đếm trên ô một dòng                  | thu nhỏ canvas bị cắt đúng chỗ số chờ                                 | cho xuống dòng                                   |
+| Loại mọi phần mới khỏi tổng               | đợt toàn phần mới: xong 1 phần là thanh đầy 100% (react-reviewer, P1) | khi tất cả đều mới thì tính hết                  |
+
+react-reviewer: 1 P1, 2 P2, 1 P3 — đã sửa cả bốn (commit `b3163bd3`). Bản sửa đó không được rà lại.
+
+## Ràng buộc
+
+Đã so với đầu việc, không đổi: không sửa `rust/**`, `core/**`; không thêm dependency; không animation lặp (TC-LIGHT-01 xanh); không timer nhanh hơn cái đã có (dùng `useNow` 30 giây); không push.
+
+## Câu hỏi mở — trường còn thiếu (cho lane engine)
+
+- `OrchestraJob` không có **thời điểm giao**. "+N mới" do trang tự nhớ (localStorage `pixel-agents.seen-parts`): lần nhìn đầu không có gì mới; sau đó phần lạ tính là mới trong 1 giờ. Trình duyệt khác, hoặc vừa xoá bộ nhớ, thì không thấy.
+- Không có **lần cuối thợ làm gì**. "im N phút" suy từ `steps`, `chat`, `proofs`, `startedAt`; không đánh dấu khi không biết được: con của chính nhạc trưởng (không có `to`), thợ đang có con chạy, thợ mở cmd (`screen`), thợ đang hỏi.
+- Lý do chờ chỉ là chữ: trang đổi tiền tố "máy đang chạy " thành "chờ máy: ". Engine đổi câu thì chỉ mất phần rút gọn.
+
+## Giới hạn đã biết
+
+- Sau 1 giờ, phần mới nhập vào tổng nên thanh có thể lùi lúc đó.
+- Phần trùng đang **chạy** không có × trong danh sách (chỉ phần chờ và phần đã qua); dừng ở ô terminal.
+- Trên 375 px thẻ nhỏ chỉ có số, không có lý do chờ; lý do nằm trong "Danh sách việc".
+
+## Commit
+
+`c588493f`, `5dde6641`, `4943e1e2`, `e7748a1d`, `b3163bd3`, và commit của file này.
+
+## Lệnh đã chạy (lần cuối, ở `webview-ui/`)
+
+| Lệnh                                                         | Exit |
+| ------------------------------------------------------------ | ---- |
+| `npx tsc -b`                                                 | 0    |
+| `npx eslint src/company/canvas src/orchestra test`           | 0    |
+| `npx prettier --check src/company/canvas src/orchestra test` | 0    |
+| `npx vitest run` (219 file, 2450 test)                       | 0    |
+| `npm run build`                                              | 0    |
+
+Chromium headless (`/usr/bin/chromium`, điều khiển qua CDP, socket giả để ngoài repo, dữ liệu 40 phần như người dùng tả) ở 1440, 768, 375: không cuộn ngang, không lỗi JavaScript.
+
+## Chưa kiểm
+
+- Không chạy với server thật, không chạy E2E, không xem trên Windows, điện thoại thật.
+- Không có test tự động (môi trường test không có DOM) cho: nhóm đang mở vẫn mở khi danh sách đổi chỗ; hiệu ứng trượt sau khi mở nhóm; `useAdded` lưu vào localStorage.
+
+## Cần xem trên Windows
+
+- Để canvas thu nhỏ: đọc được dòng đếm và hai dòng "Đang làm" / lý do chờ trên ô nhạc trưởng.
+- Mở một nhóm chờ, đợi một phần đổi trạng thái: nhóm vẫn mở, các dòng không nhảy.
+- Giao thêm việc khi đang chạy: hiện "+N mới", thanh không lùi.
+- Thợ chạy test dài hơn 15 phút: "im N phút" có gây hiểu nhầm không.

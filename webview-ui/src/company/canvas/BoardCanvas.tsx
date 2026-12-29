@@ -27,6 +27,8 @@ import { Icon } from '../components/Icon.js';
 import { projectMenuContext } from '../projects/projectNodeTargets.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
+import { useNow } from '../useNow.js';
+import { useAdded } from './added.js';
 import { BandHead } from './BandHead.js';
 import {
   type Box,
@@ -56,7 +58,7 @@ import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useFlow, useMotion } from './motion.js';
 import { atRest } from './roles.js';
-import { givenTo, type Task, taskGroups } from './tasks.js';
+import { givenTo, progressWords, tally, type Task, taskGroups, timingOf } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -353,6 +355,8 @@ function faceMenu(
   return menuSubjectOf(subject, state, nodes, cloud);
 }
 
+const progressOf = (tasks: readonly Task[] | undefined) => tasks && progressWords(tally(tasks));
+
 export function BoardCanvas(props: BoardCanvasProps) {
   const { groups, unfolded, targetPath, onCamera } = props;
   const [camera, move] = useReducer(moveCamera, props.camera, startCamera);
@@ -524,9 +528,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
     () => new Map(props.orchestras.map((one) => [one.id, one])),
     [props.orchestras],
   );
+  const now = useNow();
+  const added = useAdded(props.orchestras, now);
   const tasks = useMemo(
-    () => new Map(taskGroups(props.orchestras).map((group) => [group.id, group.tasks])),
-    [props.orchestras],
+    () =>
+      new Map(taskGroups(props.orchestras, { now, added }).map((group) => [group.id, group.tasks])),
+    [props.orchestras, now, added],
   );
   // Told from the corner, which is not known yet when the page opens again.
   const [left, top] = [x + base.corner.x * k, y + base.corner.y * k];
@@ -681,6 +688,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           asked={askedOn.on.get(item.key)}
           answered={asker === item.key}
           given={job ? undefined : givenTo(props.orchestras, conductor.id)}
+          timing={
+            job ? undefined : timingOf(givenTo(props.orchestras, conductor.id)?.now, conductor, now)
+          }
           found={foundKey === item.key ? finding : undefined}
           tasks={job ? undefined : tasks.get(conductor.id)}
           onFind={(task) => props.onFind?.(task, item.key)}
@@ -727,6 +737,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         <LeadCard
           key={item.key}
           face={item.face}
+          progress={progressOf(tasks.get(subject.id))}
           box={box}
           readOnly={props.readOnly}
           onOpen={openFace}
