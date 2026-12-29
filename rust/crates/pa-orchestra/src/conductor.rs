@@ -30,11 +30,14 @@ pub use fields::from_folder;
 mod places;
 pub(crate) mod points;
 mod watch;
-pub use watch::{is_check, proof_of};
+pub use watch::{is_check, proof_of, tell_silent};
 
 pub(crate) use crate::git::Worktree;
 pub(crate) use assign::Terms;
-pub use assign::{Work, heavy_behind, heavy_waits, share_steps, share_waits};
+pub(crate) use assign::folder_holder;
+pub use assign::{
+    Work, folder_owed, heavy_behind, heavy_waits, mark_begun, overtaken, share_steps, share_waits,
+};
 pub use places::hand_out;
 mod screen;
 mod seats;
@@ -342,6 +345,8 @@ pub struct Conductor {
     news: news::News,
     /// A place is free for its program; only a worker needs one.
     may_spawn: bool,
+    /// Another worker comes first, for the place or for the heavy turn: its next program waits.
+    yields: bool,
     /// A worker's own worktree: the repository it is of, and its branch.
     tree: Option<Worktree>,
     /// Tokens the last answer read.
@@ -374,6 +379,10 @@ pub struct Conductor {
     send_back: Option<String>,
     /// Plans sent back in a row.
     sent_back: u8,
+    /// The parts of its last plan that are open already: the new job, the open one and its title.
+    twice: Vec<(String, String, String)>,
+    /// The open jobs it was told so of.
+    said_twice: HashSet<String>,
     /// What is seen of the work under way.
     watch: watch::Watch,
     /// When the last answer ended.
@@ -383,13 +392,15 @@ pub struct Conductor {
 }
 
 impl Conductor {
-    /// A child runs on this computer now.
+    /// A child or a worker works on this computer now.
     #[must_use]
     pub fn working_at_home(&self) -> bool {
         let here = |job: &Entry| {
             job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state == JobState::Run
         };
-        self.jobs.iter().any(here)
+        // A worker does its work itself.
+        let works = self.is_worker() && self.mid_turn() && self.asks.is_empty();
+        works || self.jobs.iter().any(here)
     }
 
     /// What is checked out where the project is, as the runner sees it just before a line that
@@ -894,6 +905,7 @@ impl Conductor {
             places: places::Places::default(),
             news: news::News::kept(saved.news),
             may_spawn: true,
+            yields: false,
             context: None,
             old: saved.old,
             noting: memory::Noting::default(),
@@ -908,6 +920,8 @@ impl Conductor {
             terms: saved.terms,
             held: saved.held,
             send_back: None,
+            twice: Vec::new(),
+            said_twice: HashSet::new(),
             sent_back: 0,
             watch: watch::Watch::default(),
             rested_at: None,
@@ -1751,6 +1765,10 @@ impl Conductor {
         if self.queued.is_empty() && !self.lacks_screen() {
             return Vec::new();
         }
+        // One that waited longer may have the place it leaves.
+        if !self.queued.is_empty() && self.yields {
+            return Vec::new();
+        }
         self.spawn()
     }
 
@@ -1767,6 +1785,7 @@ impl Conductor {
         if self.process.as_ref().map(|p| p.generation) != Some(generation) {
             return Vec::new();
         }
+        self.watch.alive(now);
         let Ok(event) = serde_json::from_slice::<Value>(raw) else {
             return Vec::new();
         };
@@ -2118,6 +2137,7 @@ impl Conductor {
         }
         self.sent_back = 0;
         self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
+        let twice = self.planned_twice(planned);
         let mut ids: HashMap<String, String> = HashMap::new();
         let mut jobs = Vec::new();
         for entry in planned {
@@ -2133,6 +2153,10 @@ impl Conductor {
             jobs.push(id.clone());
             ids.insert(entry.id.clone(), id);
         }
+        let named = twice.into_iter();
+        let named =
+            named.filter_map(|(part, open, title)| Some((ids.get(&part)?.clone(), open, title)));
+        self.twice = named.collect();
         self.offer_plan(planned, &jobs, goal);
         self.drop_old_jobs();
         self.changed();
@@ -2309,7 +2333,8 @@ impl Conductor {
             // Claude forgot the conversation: the same messages open a new one.
             let mut again = std::mem::take(&mut process.unconfirmed);
             again.append(&mut self.queued);
-            self.queued = again;
+            self.queued = self.told_again(&again);
+            self.queued.append(&mut again);
             self.forget_notes();
             self.session = None;
             let text = FORGOTTEN.to_owned();

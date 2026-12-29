@@ -2873,3 +2873,194 @@ async fn a_workers_cmd_opens_after_its_turn_and_work_in_it_is_reported() {
     lab.end().await;
     assert!(cmds[0].ended.load(Ordering::Relaxed));
 }
+
+/// Two projects with one place for a program between them: `Bận` of the first one has it.
+async fn one_place_taken() -> Lab {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.service.set_conductor_limit(1);
+    lab.tell("o1", planning("Bận", "CHILD ngủ")).await;
+    lab.press("o1").await;
+    lab.all("the place taken", |all| {
+        states(all, "o1") == [JobState::Run]
+    })
+    .await;
+    let other = lab.root.join("khác");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = other.to_string_lossy().into_owned();
+    lab.run(Command::Create {
+        name: "Khác".to_owned(),
+        folder: other,
+        engine: None,
+        account: None,
+        machine: None,
+        model: None,
+        mode: None,
+    })
+    .await
+    .unwrap();
+    lab
+}
+
+impl Lab {
+    async fn add_worker(&self, id: &str, name: &str) {
+        let command = Command::Hire {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        };
+        self.run(command).await.unwrap();
+    }
+}
+
+fn waits_of(all: &[Orchestra], id: &str) -> Vec<Option<String>> {
+    let found = all.iter().find(|o| o.id == id);
+    found.map_or_else(Vec::new, |o| {
+        o.jobs.iter().map(|job| job.waits.clone()).collect()
+    })
+}
+
+/// TC-WAIT-12: a stopped part that had no program yet had the folder: the next one gets it at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_dropped_before_it_had_a_place_lets_the_next_one_go_on() {
+    let lab = one_place_taken().await;
+    let other = lab.service.orchestras();
+    let other = other.iter().find(|o| o.name == "Khác").unwrap().id.clone();
+    // `Sau` is made first and stands first in the list, but its work comes second.
+    for to in ["Sau", "Trước"] {
+        lab.add_worker(&other, to).await;
+    }
+    for to in ["Trước", "Sau"] {
+        lab.tell(&other, planning(to, &format!("ECHO {to}"))).await;
+        lab.press(&other).await;
+    }
+    let all = lab
+        .all("one waits for the folder", |all| {
+            waits_of(all, &other).len() == 2
+        })
+        .await;
+    let why = waits_of(&all, &other);
+    assert!(why[0].as_deref().unwrap().starts_with("chờ chỗ"), "{why:?}");
+    assert_eq!(why[1].as_deref(), Some("Trước đang giữ thư mục chung"));
+    let first = all.iter().find(|o| o.id == other).unwrap().jobs[0]
+        .id
+        .clone();
+    lab.run(Command::StopJob {
+        id: other.clone(),
+        job_id: first,
+    })
+    .await
+    .unwrap();
+    // Not at the next event: nothing else may happen for long.
+    let why = waits_of(&lab.service.orchestras(), &other);
+    assert!(why[1].as_deref().unwrap().starts_with("chờ chỗ"), "{why:?}");
+    lab.end().await;
+}
+
+/// TC-WAIT-13: added to work that has no program yet, it does not run either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_added_to_work_without_a_place_waits_with_it() {
+    let lab = one_place_taken().await;
+    let other = lab.service.orchestras();
+    let other = other.iter().find(|o| o.name == "Khác").unwrap().id.clone();
+    lab.tell(&other, planning("App", "ECHO một")).await;
+    lab.press(&other).await;
+    let part = json!([{ "id": "1", "title": "Thêm", "after": [], "to": "App", "add": true,
+        "done": "xong việc", "check": "không", "task": "ECHO hai" }]);
+    lab.tell(&other, format!("ECHO ```plan\n{part}\n```")).await;
+    lab.press(&other).await;
+    let all = lab.service.orchestras();
+    assert_eq!(states(&all, &other), [JobState::Wait; 2]);
+    let why = waits_of(&all, &other);
+    let place = |why: &Option<String>| why.as_deref().is_some_and(|w| w.starts_with("chờ chỗ"));
+    assert!(why.iter().all(place), "{why:?}");
+    let said = lab.service.work_of(&other);
+    assert!(said.contains("- Thợ App: đang chờ, chưa chạy"), "{said}");
+    lab.end().await;
+}
+
+/// TC-WAIT-14: opened again, more is at work than there are places: only what runs says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_only_the_part_with_a_program_is_said_to_run() {
+    let mut lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    lab.service.set_conductor_limit(4);
+    let parts: Vec<Value> = ["A", "B", "C", "D"]
+        .map(|to| {
+            json!({ "id": to, "title": to, "after": [], "to": to, "done": "xong việc",
+                "check": "không", "task": "CHILD ngủ" })
+        })
+        .to_vec();
+    let plan = format!("ECHO ```plan\n{}\n```", json!(parts));
+    lab.tell("o1", plan).await;
+    lab.press("o1").await;
+    lab.all("all at work", |all| {
+        workers(all).iter().filter(|w| !words(w).is_empty()).count() == 4
+    })
+    .await;
+    assert_eq!(states(&lab.service.orchestras(), "o1"), [JobState::Run; 4]);
+    lab.service.shutdown().await;
+    // It starts with three places.
+    lab.service = started_again(&lab.root, LONG).await;
+    let all = lab
+        .all("three at work", |all| {
+            workers(all).iter().filter(|w| w.queued).count() == 1
+        })
+        .await;
+    let mut parts = states(&all, "o1");
+    parts.sort_by_key(|state| *state == JobState::Wait);
+    let run = JobState::Run;
+    assert_eq!(parts, [run, run, run, JobState::Wait]);
+    let why: Vec<String> = waits_of(&all, "o1").into_iter().flatten().collect();
+    assert!(why.len() == 1 && why[0].starts_with("chờ chỗ"), "{why:?}");
+    lab.end().await;
+}
+
+/// TC-WAIT-15: a project has only so many workers: a part for one more fails and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_for_a_worker_too_many_fails_at_once_and_names_those_there_are() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    for n in 1..=12 {
+        lab.add_worker("o1", &format!("T{n}")).await;
+    }
+    lab.tell("o1", planning("Thêm", "ECHO một")).await;
+    lab.press("o1").await;
+    let all = lab.service.orchestras();
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    assert_eq!(project.jobs[0].state, JobState::Failed);
+    let why = project.jobs[0].error.as_deref().unwrap();
+    assert!(why.contains("đủ 12 thợ") && why.contains("T7"), "{why}");
+    lab.end().await;
+}
+
+/// TC-TWICE-03: the app pressed the plan at once: printed again, its other parts would be done twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_that_runs_already_is_not_asked_for_again() {
+    let lab = one_place_taken().await;
+    let by_itself = Defaults {
+        ask_plan: false,
+        ..Defaults::default()
+    };
+    lab.service.set_defaults(by_itself).await.unwrap();
+    let plan = planning_two(("Bận", "ECHO một"), ("Khác", "ECHO hai"), &[]);
+    let plan = plan.replace("Một", "Phần");
+    lab.tell("o1", plan).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    let note = loop {
+        let all = lab.service.orchestras();
+        assert!(tokio::time::Instant::now() < end, "{all:#?}");
+        let notes = std::fs::read_to_string(lab.root.join("dự án").join("twice.log"));
+        if let Ok(note) = notes {
+            break note;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        note.contains("drop_work") && !note.contains("in lại kế hoạch không"),
+        "{note}"
+    );
+    assert_eq!(states(&lab.service.orchestras(), "o1").len(), 3);
+    lab.end().await;
+}

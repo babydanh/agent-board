@@ -159,7 +159,8 @@ fn gave(id: &str, name: &str, jobs: &Value) -> Conductor {
 }
 
 fn worker(id: &str, above: &str, work: &[(&str, bool)]) -> Conductor {
-    let mut c = Conductor::new(id, id, "/tmp/x", 0);
+    // In a folder of its own: none waits for that of another.
+    let mut c = Conductor::new(id, id, &format!("/tmp/{id}"), 0);
     c.make_worker(above);
     for (job, heavy) in work {
         let work = json!({ "from": above, "job": job, "text": "Làm", "heavy": heavy });

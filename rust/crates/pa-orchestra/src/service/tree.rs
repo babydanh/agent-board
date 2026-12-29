@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
 use crate::conductor::{
-    Conductor, Terms, Work, heavy_behind, heavy_waits, names_checker, place_wanted, places_held,
+    Conductor, Terms, folder_holder, folder_owed, heavy_behind, heavy_waits, mark_begun,
+    names_checker, overtaken, place_wanted, places_held, tell_silent,
 };
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
@@ -25,6 +26,13 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
     for part in parts.iter().filter(|part| !part.to.is_empty()) {
         let here = !away.contains(&part.job_id);
         let Some(below) = below(state, id, part, parts, &given, here) else {
+            if let Some(giver) = state
+                .find(id)
+                .filter(|one| here && !one.is_lead() && !one.is_worker())
+            {
+                let terms = terms_of(giver, part);
+                giver.set_unplaced(&part.job_id, terms);
+            }
             continue;
         };
         if !here {
@@ -113,13 +121,6 @@ fn shapes_api(file: &str) -> bool {
     words.iter().any(|word| name.contains(word)) || endings.iter().any(|end| name.ends_with(end))
 }
 
-fn below_queue(state: &mut State, id: &str, mut work: Work) {
-    work.since = now_ms();
-    if let Some(below) = state.find(id) {
-        below.queue_work(work);
-    }
-}
-
 /// Who is named by a part of `id`; `None` leaves the part with `id` itself.
 fn below(
     state: &mut State,
@@ -194,7 +195,8 @@ impl Service {
             any = true;
             mark_elsewhere(state);
         }
-        any |= mark_begun(state);
+        any |= mark_begun(&mut state.conductors, now_ms());
+        any |= tell_silent(&mut state.conductors, now_ms());
         if any {
             self.unsaved.notify_one();
         }
@@ -275,87 +277,105 @@ impl Service {
             let Some(below) = state.find(&due.to) else {
                 continue;
             };
-            let (from, job, id) = (due.work.from.clone(), due.work.job.clone(), due.to);
+            let id = due.to;
+            due.work.since = now;
             match below.join_work(due.work, now) {
                 Ok(effects) => {
-                    if let Some(giver) = state.find(&from) {
-                        giver.started_below(&job, None, now);
-                    }
                     for effect in effects {
                         self.carry_out(state, &id, effect);
                     }
                 }
-                Err(work) => below_queue(state, &id, *work),
+                Err(work) => below.queue_work(*work),
             }
         }
+        did |= self.take_back(state, now);
+        // Who waited longest goes first, whoever stands first in the list.
+        let mut next: Vec<usize> = (0..state.conductors.len()).collect();
+        next.sort_by_key(|at| state.conductors[*at].next_since());
+        for at in next {
+            did |= self.start_next(state, at, now);
+        }
+        did
+    }
+
+    /// Drops or stops what those above no longer want.
+    fn take_back(self: &Arc<Self>, state: &mut State, now: i64) -> bool {
+        let mut did = false;
         for at in 0..state.conductors.len() {
-            let id = state.conductors[at].id().to_owned();
             let wanted = wanted_work(&state.conductors);
-            let effects = state.conductors[at].take_back(
+            let one = &mut state.conductors[at];
+            let (id, before) = (one.id().to_owned(), one.saved_version());
+            let effects = one.take_back(
                 |work| wanted.contains(&(work.from.clone(), work.job.clone())),
                 now,
             );
-            did |= !effects.is_empty();
+            // Even without a program to stop, others may have waited for it.
+            did |= one.saved_version() != before;
             for effect in effects {
                 self.carry_out(state, &id, effect);
-            }
-            let all = &state.conductors;
-            let held = heavy_waits(all, at) || heavy_behind(all, at, |one| !folder_taken(all, one));
-            if folder_taken(&state.conductors, at) || (held && !state.conductors[at].light_first())
-            {
-                continue;
-            }
-            let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
-            // Without a place it queues; `share_places` gives it one later.
-            let all = &state.conductors;
-            let free = places_held(all) < most && !place_wanted(all);
-            state.conductors[at].allow_spawn(free);
-            if let Some((work, effects)) = state.conductors[at].next_work(now) {
-                did = true;
-                self.record(&id, "giao", work.text());
-                for effect in effects {
-                    self.carry_out(state, &id, effect);
-                }
             }
         }
         did
     }
+
+    /// Starts the next work in the box of one, when its turn has come.
+    fn start_next(self: &Arc<Self>, state: &mut State, at: usize, now: i64) -> bool {
+        let all = &state.conductors;
+        if !all[at].may_begin() || folder_taken(all, at) || folder_owed(all, at).is_some() {
+            return false;
+        }
+        let held = heavy_waits(all, at) || heavy_behind(all, at, |one| !folder_taken(all, one));
+        if held && (overtaken(all, at) || !state.conductors[at].light_first()) {
+            return false;
+        }
+        let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
+        // Without a place it queues; `share_places` gives it one later.
+        let all = &state.conductors;
+        let free = places_held(all) < most && !place_wanted(all);
+        let one = &mut state.conductors[at];
+        one.allow_spawn(free);
+        let id = one.id().to_owned();
+        let Some((work, effects)) = one.next_work(now) else {
+            return false;
+        };
+        self.record(&id, "giao", work.text());
+        for effect in effects {
+            self.carry_out(state, &id, effect);
+        }
+        true
+    }
 }
 
-/// A part the head gave to no project there is can never start: it fails now, and the head hears why.
+/// A part given to someone there is not can never start: it fails now, and who gave it hears why.
 fn refuse_unplaced(state: &mut State) -> bool {
-    let Some(at) = state.conductors.iter().position(Conductor::is_lead) else {
-        return false;
-    };
-    let lost = state.conductors[at].unplaced();
-    if lost.is_empty() {
-        return false;
-    }
-    let head = state.conductors[at].id();
-    let projects = state.conductors.iter().filter(|c| c.parent() == Some(head));
-    let names: Vec<&str> = projects.map(Conductor::name).collect();
-    let why = format!(
-        "Không có dự án nào mang tên ghi ở \"to\", nên phần này chưa được giao. Các dự án: {}. \
-         Ghi lại kế hoạch với đúng tên.",
-        names.join(", ")
-    );
-    for job in &lost {
-        state.conductors[at].reported(job, "App", &Err(why.clone()), now_ms());
-    }
-    true
-}
-
-/// Says of each part given below whether its worker is at it or what it waits for: one without a
-/// place for its program has not started.
-pub(super) fn mark_begun(state: &mut State) -> bool {
-    let begun: Vec<_> = state.conductors.iter().flat_map(Conductor::begun).collect();
     let mut any = false;
-    for (from, job, head) in begun {
-        any |= state
-            .find(&from)
-            .is_some_and(|giver| giver.started_below(&job, head.as_deref(), now_ms()));
+    for at in 0..state.conductors.len() {
+        let giver = &state.conductors[at];
+        let lost = giver.unplaced();
+        if lost.is_empty() {
+            continue;
+        }
+        let crew = state.conductors.iter();
+        let crew = crew.filter(|c| c.parent() == Some(giver.id()));
+        let names: Vec<&str> = crew.map(Conductor::name).collect();
+        let names = names.join(", ");
+        let why = if giver.is_lead() {
+            format!(
+                "Không có dự án nào mang tên ghi ở \"to\", nên phần này chưa được giao. Các dự \
+                 án: {names}. Ghi lại kế hoạch với đúng tên."
+            )
+        } else {
+            format!(
+                "Dự án đã đủ {MAX_WORKERS} thợ nên không thêm được thợ mới, phần này chưa được \
+                 giao. Giao lại cho một thợ đang có: {names}."
+            )
+        };
+        for job in &lost {
+            state.conductors[at].reported(job, "App", &Err(why.clone()), now_ms());
+        }
+        any = true;
     }
-    any | crate::conductor::share_waits(&mut state.conductors)
+    any
 }
 
 /// Writes on each worker what it has on another machine.
@@ -413,13 +433,7 @@ pub(super) fn worktree_of(worker: &Conductor) -> Option<Made> {
 
 /// Whether another worker writes in the folder this one would work in.
 fn folder_taken(all: &[Conductor], at: usize) -> bool {
-    let one = &all[at];
-    if !one.is_worker() || one.is_checker() {
-        return false;
-    }
-    let others = all.iter().enumerate().filter(|(other, _)| *other != at);
-    let mut workers = others.filter(|(_, c)| c.is_worker());
-    workers.any(|(_, c)| c.writes_in(one.folder()))
+    folder_holder(all, at).is_some()
 }
 
 /// Whether a worker that changes files has this repository as its folder already.

@@ -420,7 +420,10 @@ impl Conductor {
         };
         // The head does nothing itself: what found no project is told apart, as failed.
         let lead = self.is_lead();
-        let is_here = |id: &str| !lead && !is_below(id) && !away(id);
+        // Nor does a project what no worker could take.
+        let lost: Vec<String> = self.unplaced();
+        let is_here =
+            |id: &str| !lead && !is_below(id) && !away(id) && !lost.iter().any(|l| l == id);
         let quoted = |wanted: &dyn Fn(&str) -> bool| {
             let parts = plan.parts.iter().filter(|part| wanted(&part.job_id));
             let names: Vec<String> = parts.map(|part| format!("\"{}\"", part.title)).collect();

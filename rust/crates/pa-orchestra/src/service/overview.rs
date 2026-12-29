@@ -75,7 +75,13 @@ fn why(job: &Job, jobs: &[Job]) -> Option<String> {
 fn work(out: &mut String, one: &Conductor, crew: &[&Conductor]) -> std::fmt::Result {
     for worker in crew {
         let worker = worker.view();
-        writeln!(out, "- Thợ {}: {}", worker.name, state_word(worker.state))?;
+        // Said to be at work it would seem stuck.
+        let word = if worker.queued && worker.ask.is_none() {
+            "đang chờ, chưa chạy"
+        } else {
+            state_word(worker.state)
+        };
+        writeln!(out, "- Thợ {}: {word}", worker.name)?;
     }
     let jobs = one.view().jobs;
     for job in &jobs {
