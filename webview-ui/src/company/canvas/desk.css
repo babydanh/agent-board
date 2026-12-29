@@ -84,10 +84,11 @@
   color: var(--color-text-muted);
 }
 
+/* One item alone has no queue beside it, and takes all the room. */
 .cv-desk-body {
   display: grid;
   flex: 1;
-  grid-template: minmax(0, 1fr) / minmax(260px, 340px) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-height: 0;
 }
 .cv-desk-body > nav {
@@ -475,13 +476,16 @@ label.cv-desk-pick:hover {
 }
 
 @container desk (min-width: 720px) {
-  .cv-desk-body:has(.cv-desk-page) {
+  .cv-desk-body:has(> nav) {
+    grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  }
+  .cv-desk-body:has(> nav):has(.cv-desk-page) {
     grid-template-columns: 200px minmax(0, 1fr);
   }
 }
 @container desk (max-width: 719px) {
-  .cv-desk-body {
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  .cv-desk-body:has(> nav) {
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .cv-desk-body > nav,
   .cv-desk-body nav ul {

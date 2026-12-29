@@ -58,11 +58,60 @@ fn choice(line: &str) -> Option<(char, &str)> {
     Some((letter, rest))
 }
 
+/// The choices named inside a question itself: "A this, B that, or C the other?".
+pub(crate) fn inside(question: &str) -> Option<Vec<AskOption>> {
+    if let Some((_, options)) = offered(question) {
+        return Some(options);
+    }
+    let (asked, _) = question.rsplit_once('?')?;
+    let mut starts: Vec<usize> = Vec::new();
+    for (at, letter) in asked.char_indices() {
+        let before = asked[..at].chars().next_back();
+        let after = asked[at + letter.len_utf8()..].chars().next();
+        let alone = before.is_none_or(|c| c.is_whitespace() || "(*".contains(c))
+            && after.is_none_or(|c| c.is_whitespace() || ":.,;)*".contains(c));
+        if alone && LETTERS.get(starts.len()) == Some(&letter) {
+            starts.push(at);
+        }
+    }
+    let ends = starts.iter().skip(1).copied().chain([asked.len()]);
+    let options: Vec<AskOption> = starts
+        .iter()
+        .zip(ends)
+        .zip(LETTERS)
+        .map(|((start, end), letter)| option(letter, between(&asked[start + 1..end])))
+        .collect();
+    (options.len() > 1).then_some(options)
+}
+
+/// The words of one choice, without what joins it to the next.
+fn between(words: &str) -> &str {
+    const JOINTS: [&str; 3] = ["hay", "hoặc", "or"];
+    let bare = |words: &'static str| move |c: char| c.is_whitespace() || words.contains(c);
+    let mut words = words.trim_matches(bare(",;:.*"));
+    for joint in JOINTS {
+        // "A hay bản B": what stands there belongs to the next one.
+        if words.split_whitespace().next() == Some(joint) {
+            return "";
+        }
+        if let Some(rest) = words.strip_suffix(joint)
+            && rest.ends_with(char::is_whitespace)
+        {
+            words = rest.trim_end_matches(bare(",;:.*"));
+        }
+    }
+    words
+}
+
 fn option(letter: char, label: &str) -> AskOption {
     let label = clip(&label.replace("**", ""), MAX_LABEL_BYTES);
     AskOption {
         value: letter.to_string(),
-        label: format!("{letter}. {label}"),
+        label: if label.is_empty() {
+            letter.to_string()
+        } else {
+            format!("{letter}. {label}")
+        },
         hint: None,
     }
 }
@@ -94,6 +143,37 @@ mod tests {
             letters("A (nhanh): một\nB (kỹ): hai"),
             ["A. (nhanh): một", "B. (kỹ): hai"]
         );
+    }
+
+    #[test]
+    fn tc_page_01_choices_inside_a_question_are_read() {
+        let labels = |text: &str| -> Vec<String> {
+            let found = inside(text).unwrap_or_default();
+            found.into_iter().map(|option| option.label).collect()
+        };
+        assert_eq!(
+            labels(
+                "Lấy hướng nào cho màn Trợ lý: A trò chuyện (đề xuất), B bàn lệnh, hay C giọng nói trước?"
+            ),
+            [
+                "A. trò chuyện (đề xuất)",
+                "B. bàn lệnh",
+                "C. giọng nói trước"
+            ]
+        );
+        assert_eq!(labels("Lấy A hay B?"), ["A", "B"]);
+        assert_eq!(labels("Lấy bản A hay bản B?"), ["A", "B"]);
+        assert_eq!(labels("Chọn kiểu A: gọn; hoặc B: đủ?"), ["A. gọn", "B. đủ"]);
+        assert_eq!(labels("Lấy bản nào?\nA. Gọn\nB. Đủ"), ["A. Gọn", "B. Đủ"]);
+        for text in [
+            "",
+            "Lấy bản nào?",
+            "Vitamin A có đủ không?",
+            "Lấy B hay A?",
+            "Bản A có nút, bản B thì không.",
+        ] {
+            assert!(inside(text).is_none(), "{text}");
+        }
     }
 
     #[test]

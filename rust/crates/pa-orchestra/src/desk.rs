@@ -133,7 +133,8 @@ fn waiting(
         let id = format!("page/{}/{}", page.at, page.named.file);
         Item {
             text: page.named.question.clone(),
-            options: vec![button(SEEN, "Đã xem, làm tiếp")],
+            options: choice::inside(&page.named.question)
+                .unwrap_or_else(|| vec![button(SEEN, "Đã xem, làm tiếp")]),
             page: Some(Page {
                 title: page.named.title.clone(),
                 url: url(one.id(), &page.named.file),

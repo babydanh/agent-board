@@ -125,3 +125,25 @@ fn a_page_of_a_worker_that_its_conductor_shows_too_stands_there_once() {
     all[0] = above;
     assert_eq!(shows(&all), ["o1"]);
 }
+
+#[test]
+fn tc_page_02_a_page_that_asks_which_one_has_a_button_for_each() {
+    let labels = |question: &str| -> Vec<String> {
+        let block = json!({ "file": "a.html", "title": "Tab", "question": question });
+        let mut one = Conductor::new("o1", "Shop", "/tmp/x", 0);
+        let generation = spawned(&one.send("Vẽ", None, 1).unwrap());
+        feed(&mut one, generation, &init());
+        feed(
+            &mut one,
+            generation,
+            &said(&format!("```lavish\n{block}\n```")),
+        );
+        let found = items(&mut Desk::default(), &one);
+        found[0].options.iter().map(|o| o.label.clone()).collect()
+    };
+    assert_eq!(
+        labels("Lấy hướng nào: A trò chuyện, hay B bàn lệnh?"),
+        ["A. trò chuyện", "B. bàn lệnh"]
+    );
+    assert_eq!(labels("Bản này được chưa?"), ["Đã xem, làm tiếp"]);
+}

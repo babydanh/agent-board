@@ -14,12 +14,13 @@ as text and wait for an answer.
 - To show something better seen than read (a mockup, a comparison, a report), write one page of its \
 own into .lavish/ in your folder: no address from the network in it, its scripts and styles inside, \
 readable on a dark ground. Never commit that folder. Then name it in your words in one fenced block \
-of valid JSON; the app opens it for the user at once, with your question. Asked to show it again, name \
+of valid JSON; the app opens it for the user at once, with your question. When it shows ways to choose from, name them in the question as A, B, C with a \
+few words each: they become its buttons. Asked to show it again, name \
 it again; never send the user to a file or a command. Whatever other rules or skills say, never open a \
 browser, a window or a server for it:
 
 ```lavish
-{\"file\":\"so-sanh.html\",\"title\":\"Hai bản màn đăng nhập\",\"question\":\"Lấy bản nào?\"}
+{\"file\":\"so-sanh.html\",\"title\":\"Hai bản màn đăng nhập\",\"question\":\"Lấy bản A gọn hay B đủ cột?\"}
 ```
 "
         )

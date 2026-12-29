@@ -299,4 +299,14 @@ describe('TC-DESK-19 desk.css', () => {
     const css = readFileSync(new URL('../src/company/canvas/desk.css', import.meta.url), 'utf8');
     expect(css).not.toMatch(/font:\s*[^;]+\sinherit;/);
   });
+
+  it('TC-DESK-20 has a second column only beside a queue: one item alone takes all the room', () => {
+    const css = readFileSync(new URL('../src/company/canvas/desk.css', import.meta.url), 'utf8');
+    const rules = [...css.matchAll(/(\.cv-desk-body(?::has\([^{}]*\))?) \{([^{}]*)\}/g)];
+    const wide = rules.filter(([, , body]) =>
+      /grid-template[^;]*px[^;]*minmax\(0, 1fr\)/.test(body),
+    );
+    expect(wide.length).toBeGreaterThan(0);
+    for (const [, selector] of wide) expect(selector).toContain(':has(> nav)');
+  });
 });
