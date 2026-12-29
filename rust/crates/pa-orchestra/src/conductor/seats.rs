@@ -45,6 +45,17 @@ pub(crate) fn place_wanted(all: &[Conductor]) -> bool {
 /// start a program. Heavy work takes no place while other heavy work runs. What to write is by
 /// conductor id.
 pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effect>)> {
+    seat_held(all, most, false, now)
+}
+
+/// The same; `held` while the machine is full: no worker gets a program then, unless none has one.
+pub fn seat_held(
+    all: &mut [Conductor],
+    most: u32,
+    held: bool,
+    now: i64,
+) -> Vec<(String, Vec<Effect>)> {
+    let held = held && places_held(all) > 0;
     let mut free = (most as usize).saturating_sub(places_held(all));
     let mut leaving = all.iter().filter(|one| one.leaving()).count();
     let mut told = Vec::new();
@@ -58,6 +69,9 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
             continue;
         }
         let needs = all[at].needs_place();
+        if held && needs {
+            continue;
+        }
         if free > 0 || !needs {
             free -= usize::from(needs);
             let effects = all[at].spawn();
@@ -88,7 +102,7 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
         let turn = !(heavy && one.has_heavy() && one.lacks_program());
         let longer = longest.is_some_and(|since| since < one.since());
         one.yields = one.is_worker() && (longer || !turn);
-        one.may_spawn = free > 0 && turn;
+        one.may_spawn = free > 0 && turn && !held;
     }
     told
 }

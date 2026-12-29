@@ -4,7 +4,7 @@
 
 use pa_orchestra::conductor::{
     Conductor, Effect, Work, folder_owed, heavy_behind, heavy_waits, mark_begun, overtaken, seat,
-    share_waits, tell_silent,
+    seat_held, share_waits, tell_silent,
 };
 use pa_orchestra::wire::JobState;
 use serde_json::{Value, json};
@@ -243,7 +243,7 @@ fn every_part_that_waits_says_for_what() {
             "việc nặng «Cả test» của Web đang chờ người dùng trả lời",
             "w3 còn phần ở máy danh3",
             "w4 đang bận việc khác",
-            "chờ chỗ: đã đủ số thợ chạy cùng lúc trên máy này",
+            "chờ chỗ: đã đủ số thợ chạy cùng lúc, hoặc máy đang đầy tải",
             "w5 còn «Chỗ» đang chờ chỗ",
             "việc nặng «Cả test» của Web đang chờ người dùng trả lời",
             "sau «Nặng sau» của w7",
@@ -638,4 +638,57 @@ fn work_the_user_stopped_stays_stopped_over_a_restart() {
     feed(&mut back, g, &result(), 7);
     let (_, report) = back.finished_work().unwrap();
     assert!(report.is_err(), "{report:?}");
+}
+
+/// A plan whose one part says which parts it stands in for.
+fn instead(title: &str, replaces: &Value) -> String {
+    let part = json!([{ "id": "1", "title": title, "after": [], "to": "App", "task": "Lời khác",
+        "done": "chạy được", "check": "không", "replaces": replaces }]);
+    format!("```plan\n{part}\n```")
+}
+
+/// TC-TWICE-04: a part given again under another name takes the place of the old one once it runs.
+#[test]
+fn a_part_given_again_takes_the_place_of_the_one_it_names() {
+    let mut project = gave(&json!([
+        job("j900", "Sửa nút", "w1", "wait"),
+        job("j901", "Đang chạy", "w2", "run"),
+        job("j902", "Gộp", "w3", "wait"),
+        job("j903", "Làm lại", "w1", "failed"),
+    ]));
+    let mut saved = serde_json::to_value(project.saved()).unwrap();
+    saved["jobs"][2]["after"] = json!(["j900"]);
+    project = Conductor::restore(serde_json::from_value(saved).unwrap());
+    project.set_parent("o0");
+    let g = started(&project.send("Làm", None, 1).unwrap()).unwrap();
+    let words = instead("Làm lại", &json!(["j900", "j901"]));
+    feed(&mut project, g, &say(&words), 2);
+    let planned = project.view().plan.unwrap();
+    let ids = |one: &Conductor| -> Vec<String> {
+        one.view().jobs.into_iter().map(|job| job.id).collect()
+    };
+    assert!(
+        ids(&project).contains(&"j900".to_owned()),
+        "not before the press"
+    );
+    project.approve(&planned.plan_id, &[], 3).unwrap();
+    let new = planned.parts[0].job_id.clone();
+    assert_eq!(
+        ids(&project),
+        ["j901", "j902", new.as_str()],
+        "what runs goes on"
+    );
+    assert_eq!(project.view().jobs[1].after, [new]);
+}
+
+/// TC-WAIT-25: held back while the machine is full: nothing starts, and no program is closed for it.
+#[test]
+fn no_worker_starts_while_the_machine_is_full() {
+    let mut all = [at_work("w1", &json!({})), without_a_place("w2", &json!({}))];
+    assert_eq!(seat_held(&mut all, 3, true, 1_000), []);
+    feed(&mut all[0], 1, &say("Xong"), 2);
+    feed(&mut all[0], 1, &result(), 3);
+    all[0].finished_work().unwrap();
+    assert_eq!(seat_held(&mut all, 1, true, 1_000), [], "an idle one stays");
+    assert_eq!(seated(&mut all, 3), ["w2"]);
 }

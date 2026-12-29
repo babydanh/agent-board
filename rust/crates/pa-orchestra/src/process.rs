@@ -110,6 +110,8 @@ pub struct Launch {
     pub narrow: Option<Vec<(String, String)>>,
     /// The user wants to be asked; else a terminal starts with full rights.
     pub asks: bool,
+    /// What the user does goes before it: a worker's builds and tests take all there is.
+    pub gives_way: bool,
 }
 
 /// What a process tells.
@@ -175,12 +177,18 @@ impl Handle {
                     .await
                     .is_ok_and(|text| accepts_full_rights(&text));
             let follower = Follower::new(home, folder.clone(), launch.resume.is_some());
+            let gives_way = launch.gives_way;
             let start = match screen_start(launch, folder, accepted) {
                 Ok(start) => start,
                 Err(error) => return on_event(Event::Exited(&error.to_string())),
             };
             match screens.open(&conductor, start).await {
-                Ok(screen) => screen::follow(screen, follower, lines, killed, on_event).await,
+                Ok(screen) => {
+                    if gives_way {
+                        pa_os::load::give_way(screen.pid());
+                    }
+                    screen::follow(screen, follower, lines, killed, on_event).await;
+                }
                 Err(reason) => on_event(Event::Exited(&reason)),
             }
         });
@@ -340,16 +348,20 @@ async fn prepare(launch: &Launch) -> Result<(), String> {
 async fn spawn(launch: Launch) -> Result<Spawned, String> {
     prepare(&launch).await?;
     let mut command = command_line(&launch).await?;
-    command.current_dir(launch.folder);
+    command.current_dir(&launch.folder);
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(is_session_variable) {
             command.env_remove(name);
         }
     }
-    tree::spawn_with_app(command).map_err(|error| match error.kind() {
+    let spawned = tree::spawn_with_app(command).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => NO_PROGRAM.to_owned(),
         _ => error.to_string(),
-    })
+    })?;
+    if let (true, Some(pid)) = (launch.gives_way, spawned.child.id()) {
+        pa_os::load::give_way(pid);
+    }
+    Ok(spawned)
 }
 
 async fn command_line(launch: &Launch) -> Result<Command, String> {
@@ -656,6 +668,7 @@ mod tests {
                 denied: None,
                 narrow: None,
                 asks: true,
+                gives_way: false,
             };
             let command = command_line(&launch)
                 .await
@@ -689,6 +702,7 @@ mod tests {
                 denied: None,
                 narrow: None,
                 asks: true,
+                gives_way: false,
             };
             let command = command_line(&launch)
                 .await
@@ -731,6 +745,7 @@ mod tests {
             denied: Some("Bash,Edit"),
             narrow: None,
             asks,
+            gives_way: false,
         };
         let start =
             screen_start(launch, "C:/w".to_owned(), false).unwrap_or_else(|why| panic!("{why}"));
@@ -784,6 +799,7 @@ mod tests {
                 denied: Some("Agent,Task,Edit"),
                 narrow: Some(vec![("GIT".to_owned(), "b".to_owned())]),
                 asks: false,
+                gives_way: false,
             };
             let start = screen_start(launch, "/w".to_owned(), accepted)
                 .unwrap_or_else(|why| panic!("{why}"));

@@ -286,3 +286,31 @@ fn a_job_keeps_the_proofs_of_every_attempt() {
         "what is not known is left out: {wire}"
     );
 }
+
+/// TC-DONE-01: its work was committed before: a check that passes in a clean folder proves it, and
+/// what is left uncommitted does not.
+#[test]
+fn work_that_was_there_already_is_done_when_its_check_passes() {
+    let folder = std::env::temp_dir().join(format!("pa-done-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let out = git.arg("-C").arg(&folder).args(who).args(args).output();
+        assert!(out.unwrap().status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "work"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let report = || {
+        let (mut c, generation, _) = worker("Backend", folder.to_str().unwrap(), "xong");
+        ran(&mut c, generation, "cargo test -p api");
+        say(&mut c, generation, WHOLE);
+        c.finished_work().unwrap().1
+    };
+    let there = report().expect("nothing was left to commit");
+    assert!(there.contains("không thấy commit mới"), "{there}");
+    std::fs::write(folder.join("left.txt"), "x").unwrap();
+    let left = report().expect_err("it did not commit its work");
+    assert!(left.contains("chưa commit"), "{left}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

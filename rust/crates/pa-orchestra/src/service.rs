@@ -34,7 +34,7 @@ pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};
 use crate::conductor::points;
 use crate::conductor::{
-    Conductor, Effect, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy, seat,
+    Conductor, Effect, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy, seat_held,
 };
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
@@ -42,6 +42,7 @@ use crate::copies;
 use crate::defaults;
 use crate::git;
 use crate::job::Made;
+use crate::load::Load;
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::screen::Screens;
@@ -174,6 +175,9 @@ pub struct Service {
     conductor_limit: AtomicU32,
     /// Bytes to keep free here, and how free memory is read.
     memory: Mutex<Option<Memory>>,
+    /// How busy the processors were, and whether that holds new programs back.
+    load: Mutex<Load>,
+    full: AtomicBool,
     /// Where the children's message box answers, and its secret.
     mail: Mutex<Option<(String, String)>>,
     /// What the conductors ran.
@@ -315,6 +319,8 @@ impl Service {
             home_limit: AtomicU32::new(u32::MAX),
             conductor_limit: AtomicU32::new(CONDUCTORS_AT_ONCE),
             memory: Mutex::default(),
+            load: Mutex::default(),
+            full: AtomicBool::new(false),
             config,
             store,
             head: OnceLock::new(),
@@ -1324,7 +1330,8 @@ impl Service {
                 sessions.is_free(session, account.map(Path::new))
             })
         });
-        told.extend(seat(&mut state.conductors, most, now));
+        let full = self.full.load(Ordering::Relaxed);
+        told.extend(seat_held(&mut state.conductors, most, full, now));
         let any = refused || !told.is_empty();
         for (id, effects) in told {
             for effect in effects {
@@ -1516,6 +1523,7 @@ impl Service {
             denied,
             narrow,
             asks: !self.full_rights(),
+            gives_way: worker,
         };
         let home = match &launch.program {
             Program::Claude { account, .. } => claude_home(account.as_deref()),
@@ -1627,6 +1635,10 @@ impl Service {
             let live = state.conductors.iter().filter(|c| c.needs_time());
             live.map(|c| c.id().to_owned()).collect()
         };
+        if let Some(times) = pa_os::load::processor_times() {
+            let full = lock(&self.load).look(times, now_ms());
+            self.full.store(full, Ordering::Relaxed);
+        }
         for id in live {
             let _ = self.with(&id, |conductor, now| Ok(conductor.tick(now, idle)));
         }

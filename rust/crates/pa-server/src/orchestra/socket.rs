@@ -23,7 +23,7 @@ use crate::auth::{self, HandshakeVerdict};
 /// Longest frame a client may send.
 const MAX_FRAME_BYTES: usize = 64 * 1024;
 /// Least time between two batches of updates to one socket.
-const UPDATE_EVERY: Duration = Duration::from_millis(100);
+const UPDATE_EVERY: Duration = Duration::from_millis(250);
 /// Longest one frame may take to reach a client that stopped reading.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 

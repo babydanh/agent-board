@@ -400,6 +400,7 @@ impl Conductor {
         now: i64,
     ) -> Result<Vec<Effect>, &'static str> {
         let plan = self.answer_plan(plan_id)?;
+        self.take_places();
         for (job_id, machine, why) in remote {
             if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == *job_id) {
                 job.wire.machine = Some(machine.clone()).filter(|name| !name.is_empty());

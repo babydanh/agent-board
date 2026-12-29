@@ -71,6 +71,15 @@ pub(crate) fn head(folder: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+/// Whether something in `folder` is not committed; `false` also outside a repository.
+pub(crate) fn unsaved(folder: &Path) -> bool {
+    let mut git = quiet();
+    git.current_dir(folder)
+        .args(["--no-optional-locks", "status", "--porcelain"]);
+    let out = git.output().ok().filter(|out| out.status.success());
+    out.is_some_and(|out| !out.stdout.is_empty())
+}
+
 /// A worker's own worktree: the repository it is of, and its branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Worktree {

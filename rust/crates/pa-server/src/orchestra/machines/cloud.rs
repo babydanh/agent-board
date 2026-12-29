@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pa_orchestra::contract::machines::{Machine, MachineState, Machines, Plan, Work, WorkState};
@@ -47,8 +47,15 @@ pub(in crate::orchestra) trait Fleet: Send + Sync {
 }
 
 /// The real one, started at the first question.
-#[derive(Default)]
 pub(in crate::orchestra) struct Service(Arc<OnceCell<Services>>);
+
+/// One for the app: each has its own memory of what the machines said, and would ask them again.
+impl Default for Service {
+    fn default() -> Self {
+        static ONE: LazyLock<Arc<OnceCell<Services>>> = LazyLock::new(Arc::default);
+        Self(Arc::clone(&ONE))
+    }
+}
 
 impl Fleet for Service {
     fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {

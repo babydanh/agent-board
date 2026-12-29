@@ -5,6 +5,7 @@ pub mod awake;
 mod conpty;
 #[cfg(windows)]
 pub mod job;
+pub mod load;
 pub mod omp_bridge;
 pub mod pipe;
 pub mod pty;

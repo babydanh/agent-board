@@ -28,7 +28,7 @@ const LEFT_OUT: &str =
 const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
-const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc trên máy này";
+const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc, hoặc máy đang đầy tải";
 const TWICE: &str = "(App) Kế hoạch vừa rồi có phần trùng với phần đang mở. Xem phần đang mở \
     trước: đang chờ thì cứ để nó chờ. Cố ý giao hai lần thì cứ để vậy.";
 const NOT_PRESSED: &str = "chờ người dùng bấm Chạy";
@@ -420,6 +420,42 @@ impl Conductor {
             let check = fields::command(&terms.check);
             self.terms
                 .insert(job_id.to_owned(), Terms { check, ..terms });
+            self.changed();
+        }
+    }
+
+    /// The parts a plan stands in for: those it names, and those over under the very same title.
+    pub(super) fn stood_in_for(&self, part: &Entry) -> Vec<String> {
+        let title = job::title_of(&part.title).to_lowercase();
+        let old = self.jobs.iter().filter(|job| {
+            let ended = matches!(job.wire.state, JobState::Failed | JobState::Stopped);
+            part.replaces.contains(&job.wire.id)
+                || (ended && job.wire.title.to_lowercase() == title)
+        });
+        old.map(|job| job.wire.id.clone()).collect()
+    }
+
+    /// The plan runs: what its parts stand in for leaves, unless it is at work or done, and what
+    /// waited for it waits for the new part. A worker that has it is told by the service.
+    pub(super) fn take_places(&mut self) {
+        use JobState::{Failed, Stopped, Wait};
+        let mut gone: Vec<String> = Vec::new();
+        for (new, old) in std::mem::take(&mut self.instead) {
+            let leaves = |job: &job::Entry| matches!(job.wire.state, Wait | Failed | Stopped);
+            let old = old.into_iter().filter(|id| {
+                let mut jobs = self.jobs.iter();
+                *id != new && jobs.any(|job| job.wire.id == *id && leaves(job))
+            });
+            let old: Vec<String> = old.collect();
+            for after in self.jobs.iter_mut().flat_map(|job| &mut job.wire.after) {
+                if old.contains(after) {
+                    after.clone_from(&new);
+                }
+            }
+            gone.extend(old);
+        }
+        if !gone.is_empty() {
+            self.keep_jobs(|job| !gone.contains(&job.wire.id));
             self.changed();
         }
     }
@@ -916,12 +952,13 @@ impl Conductor {
         let before = work.head.as_deref();
         let none = before
             .is_some_and(|head| crate::git::head(Path::new(&self.folder)).as_deref() == Some(head));
-        if work.check.is_empty() {
-            if let (true, Ok(words)) = (none, &mut report) {
-                *words = format!("{NO_COMMIT}\n{words}");
-            }
-        } else {
-            report = report.and_then(|words| self.proven(&work.check, none, &words));
+        if !work.check.is_empty() {
+            // Nothing new and nothing left over: it was there already, and the check proves it.
+            let left = none && crate::git::unsaved(Path::new(&self.folder));
+            report = report.and_then(|words| self.proven(&work.check, left, &words));
+        }
+        if let (true, Ok(words)) = (none, &mut report) {
+            *words = format!("{NO_COMMIT}\n{words}");
         }
         // Work in a worktree of its own is nowhere until it is merged.
         if let (Some(tree), Ok(words)) = (self.worktree(), &mut report) {
@@ -934,7 +971,7 @@ impl Conductor {
 
     /// Its word that it is done, against what the app saw: the check's exit code and a commit.
     /// One that only checks reports whatever the code was.
-    fn proven(&self, check: &str, no_commit: bool, words: &str) -> Result<String, String> {
+    fn proven(&self, check: &str, left: bool, words: &str) -> Result<String, String> {
         let code = self.watch.code;
         let saw = code.map_or_else(
             || format!("(App: không thấy lệnh kiểm `{check}` chạy)"),
@@ -942,7 +979,7 @@ impl Conductor {
         );
         let missing = match code {
             _ if self.is_checker() && code.is_some() => None,
-            Some(0) if no_commit => Some("không có commit mới"),
+            Some(0) if left => Some("còn tệp chưa commit"),
             Some(0) => None,
             _ => Some("lệnh kiểm chưa qua"),
         };

@@ -8,7 +8,7 @@ use crate::redact::{HIDDEN, redact};
 use crate::wire::{ChatBody, Engine};
 
 /// Tokens of context at which a session at rest is replaced on its own.
-const CLEAR_AT: u64 = 180_000;
+const CLEAR_AT: u64 = 140_000;
 /// What the notes must hold, so that nothing that matters is left to chance.
 const SECTIONS: [&str; 6] = [
     "Mục tiêu",

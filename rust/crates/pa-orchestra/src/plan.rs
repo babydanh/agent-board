@@ -46,6 +46,8 @@ pub struct Entry {
     pub check: String,
     /// `add` or `urgent` for work that belongs into what its worker is doing now.
     pub join: String,
+    /// The app's ids of the parts it is given instead of.
+    pub replaces: Vec<String>,
 }
 
 /// Splits `text` into what the user reads and the plan. A block without a JSON list of parts plans
@@ -125,6 +127,12 @@ fn entries(block: &str) -> Vec<Entry> {
                 .find(|flag| item[*flag] == true)
                 .unwrap_or_default()
                 .to_owned(),
+            replaces: item["replaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(name)
+                .collect(),
         });
     }
     plan

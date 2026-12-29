@@ -16,6 +16,7 @@ mod habit;
 mod job;
 pub mod lavish;
 mod lines;
+mod load;
 mod omp;
 pub mod permission;
 mod plan;

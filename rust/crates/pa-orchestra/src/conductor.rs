@@ -44,7 +44,7 @@ mod seats;
 mod traced;
 pub(crate) use at_desk::place;
 pub(crate) use seats::{place_wanted, places_held};
-pub use seats::{refuse_busy, seat};
+pub use seats::{refuse_busy, seat, seat_held};
 mod history;
 mod mail;
 mod news;
@@ -381,6 +381,8 @@ pub struct Conductor {
     sent_back: u8,
     /// The parts of its last plan that are open already: the new job, the open one and its title.
     twice: Vec<(String, String, String)>,
+    /// The parts of its last plan with those they take the place of, once it runs.
+    instead: Vec<(String, Vec<String>)>,
     /// The open jobs it was told so of.
     said_twice: HashSet<String>,
     /// What is seen of the work under way.
@@ -919,6 +921,7 @@ impl Conductor {
             held: saved.held,
             send_back: None,
             twice: Vec::new(),
+            instead: Vec::new(),
             said_twice: HashSet::new(),
             sent_back: 0,
             watch: watch::Watch::default(),
@@ -2136,6 +2139,7 @@ impl Conductor {
         self.sent_back = 0;
         self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
         let twice = self.planned_twice(planned);
+        let instead: Vec<Vec<String>> = planned.iter().map(|p| self.stood_in_for(p)).collect();
         let mut ids: HashMap<String, String> = HashMap::new();
         let mut jobs = Vec::new();
         for entry in planned {
@@ -2154,7 +2158,11 @@ impl Conductor {
         let named = twice.into_iter();
         let named =
             named.filter_map(|(part, open, title)| Some((ids.get(&part)?.clone(), open, title)));
-        self.twice = named.collect();
+        // Said to stand in for it: that is no mistake.
+        self.twice = named
+            .filter(|(_, open, _)| !instead.iter().flatten().any(|old| old == open))
+            .collect();
+        self.instead = jobs.iter().cloned().zip(instead).collect();
         self.offer_plan(planned, &jobs, goal);
         self.drop_old_jobs();
         self.changed();

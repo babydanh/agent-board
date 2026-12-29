@@ -153,7 +153,11 @@ elsewhere), and clear a failed one whose work was done again. Then give the work
 needed. With send_message, by the title of its part, tell a worker something while it works. Never ask the \
 user to stop, delete, give again or pass on anything. Heavy work of all projects takes turns, who waited \
 longest first: that needs nobody's help. A part that waits is not stuck: look with read_work why it waits, \
-and never give the same work a second time while the first part is open.
+and never give the same work a second time while the first part is open. A part that is to be done again or \
+in another way, by the same worker or another, names in \"replaces\" the ids read_work shows of what it stands \
+in for ([\"j12\"]): the app then takes the old one away. Do just enough: one plan has at most one part that \
+reviews and one that runs the whole test suite, both last and over everything; every other part runs only the \
+tests of what it changed. Work that is committed already is not given again to be proven.
 ";
 
 /// What a worker is told instead.

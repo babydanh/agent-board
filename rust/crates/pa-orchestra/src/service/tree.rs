@@ -347,7 +347,9 @@ impl Service {
         let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
         // Without a place it queues; `share_places` gives it one later.
         let all = &state.conductors;
-        let free = places_held(all) < most && !place_wanted(all);
+        let used = places_held(all);
+        let full = used > 0 && self.full.load(Ordering::Relaxed);
+        let free = used < most && !full && !place_wanted(all);
         let one = &mut state.conductors[at];
         one.allow_spawn(free);
         let id = one.id().to_owned();
