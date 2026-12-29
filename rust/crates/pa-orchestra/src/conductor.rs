@@ -1964,9 +1964,11 @@ impl Conductor {
         }
         if self.works() {
             let check = self.check();
+            let full = self.consent.full_rights();
             for block in Self::blocks(event) {
                 if block["type"] == "tool_use"
                     && let Some(words) = self.watch.call(block, &check)
+                    && !full
                 {
                     let text = words.to_owned();
                     self.say(ChatBody::Error { text }, now);
@@ -2153,7 +2155,9 @@ impl Conductor {
             if owner.is_none() && self.works() {
                 let text = job::result_text(&block["content"]);
                 let check = self.check();
-                if let Some(words) = self.watch.result(block, &text, &check, now) {
+                if let Some(words) = self.watch.result(block, &text, &check, now)
+                    && !self.consent.full_rights()
+                {
                     let text = words.to_owned();
                     self.say(ChatBody::Error { text }, now);
                 }
@@ -2210,12 +2214,13 @@ impl Conductor {
         if permission::destroys(request) {
             return self.write(question::deny(request_id, DESTROYS));
         }
+        // With full rights no count of steps or failures makes it ask for each command.
         let needs_user = if self.consent.full_rights() {
             permission::needs_user_even_so(request)
         } else {
-            permission::needs_user(request)
+            self.watch.stuck || permission::needs_user(request)
         };
-        if !self.watch.stuck && !needs_user {
+        if !needs_user {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);

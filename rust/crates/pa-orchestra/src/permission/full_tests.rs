@@ -8,7 +8,16 @@ fn asks(command: &str) -> bool {
 }
 
 /// None of these reaches anyone but this computer, or only shows things.
-const EVERYDAY: [&str; 92] = [
+const EVERYDAY: [&str; 101] = [
+    "ssh host 'cd ~/shop; cat src/deploy/compose.yaml; ls deploy'",
+    "bun test scripts/deploy/local.test.ts > /tmp/deploy-1.log 2>&1; tail -5 /tmp/deploy-1.log",
+    "scp host:/opt/shop/deploy/compose.yml /tmp/compose.yml",
+    "bash -c 'git diff --name-only a b | grep -iE \"migrat|compose|\\.env\"'",
+    "bash -c 'cat next.config.ts; ls deploy* infra* 2>/dev/null'",
+    "bash -n scripts/deploy/local.sh && echo ok",
+    "grep -E '^IMAGE_TAG=' .env",
+    "ssh host \"cd /opt/shop && grep ^IMAGE_TAG= .env && docker compose ps -a\"",
+    "python tools/check.py deploy/list.json",
     "git grep -n import.meta.env",
     "git log -S import.meta.env",
     "sed -i 's/process.env/import.meta.env/' src/a.ts",
@@ -104,7 +113,17 @@ const EVERYDAY: [&str; 92] = [
 ];
 
 /// Each of these is seen by others, or shows what is secret.
-const REACHES: [&str; 103] = [
+const REACHES: [&str; 113] = [
+    "grep -E '^API_KEY=' .env",
+    "grep -vE '^IMAGE_TAG=' .env",
+    "grep -A9 '^IMAGE_TAG=' .env",
+    "grep '=' .env",
+    "ssh host 'bash /opt/shop/deploy.sh'",
+    "ssh host 'cat /opt/shop/.env'",
+    "VPS_SSH=x bash mac-docker.sh bash scripts/deploy/local.sh abc",
+    "fly deploy",
+    "powershell -File scripts/deploy.ps1",
+    "python scripts/deploy/run.py",
     "cat ~/.pixel-agents/attachments/../standalone-token",
     "iex \"git push origin main\"",
     "npm run release",

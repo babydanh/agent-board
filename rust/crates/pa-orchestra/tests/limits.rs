@@ -200,6 +200,23 @@ fn the_same_error_again_and_again_asks_the_user() {
     assert!(asks(&mut c, g, "r1"));
 }
 
+/// The user gave full rights: long work or a hard error is no reason to ask for every command.
+#[test]
+fn with_full_rights_no_limit_makes_it_ask() {
+    let (mut c, g) = working("/tmp/x", CHECK);
+    c.set_full_rights(true);
+    for n in 0..200 {
+        run(&mut c, g, &format!("s{n}"), "ls", None);
+    }
+    assert!(!asks(&mut c, g, "r1"), "many steps");
+    for n in ["a", "b", "c"] {
+        run(&mut c, g, n, CHECK, Some("Exit code 1\nENOENT x.js"));
+    }
+    assert!(!asks(&mut c, g, "r2"), "the check failed again and again");
+    let said = format!("{:?}", c.view().chat);
+    assert!(!said.contains("bấm cho phép"), "{said}");
+}
+
 #[test]
 fn a_full_session_in_the_middle_of_work_is_compacted() {
     let (mut c, g) = working("/tmp/x", "");

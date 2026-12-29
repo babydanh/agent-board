@@ -622,6 +622,10 @@ fn segment_asks(all: &[String], depth: usize, rights: Rights) -> bool {
         (runs_text || word.contains("$(") || word.contains('`'))
             && command_asks(word, depth + 1, rights)
     };
+    // With full rights the text a shell runs, here or on another computer, is judged as the commands
+    // in it, not as one word of this one.
+    let full = rights == Rights::Full;
+    let orders = |word: &String| full && interprets && !code && word.contains([' ', '\n']);
     let lands = |word: &String| LANDS.iter().any(|name| word.contains(name));
     let publishes_at = |at: usize| {
         let name = program(&words[at]);
@@ -630,7 +634,14 @@ fn segment_asks(all: &[String], depth: usize, rights: Rights) -> bool {
         let starts = at == 0 || (at == 1 && is(&["pnpm", "yarn", "bun"]));
         (starts || !by_name) && publishes(&name, &words[at + 1..], rights)
     };
-    shows_secret(&command, words)
+    let whole: Vec<String>;
+    let named = if full && interprets && !code {
+        whole = words.iter().filter(|word| !orders(word)).cloned().collect();
+        &whole[..]
+    } else {
+        words
+    };
+    (shows_secret(&command, named) && !(full && reads_a_plain_setting(&command, words)))
         || settings
             .iter()
             .any(|word| names_secret(word) || nested(word))
@@ -638,14 +649,67 @@ fn segment_asks(all: &[String], depth: usize, rights: Rights) -> bool {
         || words.iter().any(nested)
         || (!is(&PRINTERS) && (0..words.len()).any(publishes_at))
         || (!only_names(&command, words)
-            && words.iter().any(|word| {
+            && words.iter().enumerate().any(|(at, word)| {
                 let is_text = code && word.contains([' ', '(', '\n']);
                 if is_text {
                     deploys(&only_named(word))
                 } else {
-                    deploys(word)
+                    deploys(word) && (!full || runs_word(words, at))
                 }
             }))
+}
+
+/// Whether the word at `at`, which has "deploy" in it, is what gets run: a program, the script a
+/// shell or an interpreter is given, or an order such as `fly deploy`. Else it is a file or a name.
+fn runs_word(words: &[String], at: usize) -> bool {
+    let word = &words[at];
+    if at == 0 {
+        return true;
+    }
+    if word.starts_with('-') || word.contains(char::is_whitespace) {
+        return false;
+    }
+    if !word.contains(['/', '\\', '.', '*']) {
+        return true;
+    }
+    let before = &words[..at];
+    let Some(shell) = before
+        .iter()
+        .rposition(|word| INTERPRETERS.contains(&program(word).as_str()))
+    else {
+        return false;
+    };
+    let between = &before[shell + 1..];
+    // `bash -n` reads the script and runs nothing.
+    let checks = SHELLS.contains(&program(&words[shell]).as_str())
+        && between.iter().any(|word| word == "-n");
+    !checks && between.iter().all(|word| word.starts_with('-'))
+}
+
+/// Whether `grep ^NAME= file` asks for one setting whose name speaks of nothing secret.
+fn reads_a_plain_setting(command: &str, words: &[String]) -> bool {
+    const SECRET: [&str; 14] = [
+        "KEY", "TOKEN", "SECRET", "PASS", "PWD", "URL", "URI", "DSN", "CRED", "AUTH", "PRIVATE",
+        "SALT", "COOKIE", "SESSION",
+    ];
+    if !matches!(command, "grep" | "rg") {
+        return false;
+    }
+    let mut rest = words[1..].iter().skip_while(|word| word.starts_with('-'));
+    let options = &words[1..words.len() - rest.clone().count()];
+    // The others turn the search round or print the lines about it.
+    let plain = |word: &String| word[1..].chars().all(|c| "EFhHnoqcm1".contains(c));
+    let name = rest
+        .next()
+        .and_then(|word| word.strip_prefix('^')?.strip_suffix('='));
+    let is_name = |name: &str| {
+        !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
+            && !SECRET.iter().any(|word| name.contains(word))
+    };
+    options.iter().all(plain)
+        && rest.all(|word| !word.starts_with('-'))
+        && name.is_some_and(is_name)
 }
 
 /// Where the program that does the work stands: behind assignments and what only runs it.

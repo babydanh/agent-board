@@ -43,7 +43,8 @@ pub(super) struct Watch {
     pub(super) code: Option<i64>,
     /// Every run of the check, oldest first.
     pub(super) proofs: Vec<Proof>,
-    /// A limit was reached: everything that would be let through is asked of the user.
+    /// A limit was reached: without full rights, everything that would be let through is asked of the
+    /// user.
     pub(super) stuck: bool,
 }
 
