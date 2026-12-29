@@ -218,37 +218,13 @@
   position: static;
 }
 .cv-group[data-tiles='true'] .cv-edge {
-  stroke-width: 1.8;
-  opacity: 0.55;
+  stroke-width: max(4px, var(--hold, 8px) * 0.25);
 }
-/* What runs moves along the wire; useFlow in motion.ts moves it, a few pictures a second. */
-.cv-group[data-tiles='true'] .cv-edge-dash {
-  stroke: hsl(var(--face-hue) 85% 74%);
-  stroke-width: 2.2;
-  stroke-dasharray: 8 8;
-  opacity: 1;
-  animation: none;
+.cv-group[data-tiles='true'] .cv-wire:is([data-state='run'], [data-state='ask']) .cv-edge {
+  stroke-width: max(6px, var(--hold, 8px) * 0.375);
 }
-.cv-group[data-tiles='true'] .cv-wire[data-state='ask'] .cv-edge {
-  stroke: var(--tile-asks);
-  stroke-width: 2.4;
-  opacity: 1;
-}
-.cv-group[data-tiles='true'] .cv-wire[data-state='off'] .cv-edge {
-  stroke-dasharray: 2 7;
-  opacity: 0.5;
-}
-.cv-group[data-tiles='true'] .cv-wire[data-state='wait'] .cv-edge {
-  stroke-dasharray: none;
-  opacity: 0.35;
-}
-.cv-group[data-tiles='true'] .cv-wire[data-state='run'] .cv-edge {
-  stroke: hsl(var(--face-hue) 75% 66%);
-  opacity: 0.35;
-}
-.cv-group[data-tiles='true'] .cv-wire[data-head='true'] .cv-edge {
-  stroke: #7f849c;
-  opacity: 0.7;
+.cv-group[data-tiles='true'] .cv-wire[data-lit='true'] .cv-edge {
+  stroke-width: max(8px, var(--hold, 8px) * 0.5);
 }
 
 /* A project */

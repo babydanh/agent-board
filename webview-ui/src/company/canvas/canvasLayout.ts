@@ -50,6 +50,8 @@ export interface CanvasEdge {
   from: string;
   to: string;
   path: string;
+  /** Its corners, when it was laid around tiles. */
+  points?: readonly { x: number; y: number }[];
 }
 
 export interface CanvasLayout {
@@ -78,6 +80,8 @@ export const SIZES = {
   live: { width: CARD, height: 134 },
   ask: { width: CARD, height: 124 },
   gate: { width: CARD, height: 104 },
+  /** The one line for all workers at rest. */
+  rest: { width: CARD, height: 40 },
 } as const;
 
 const PROJECT = { width: 158, height: 52 };
@@ -244,7 +248,8 @@ function placeDown(tree: Tree, x: number, top: number, out: Placing): number {
     if (run.band !== undefined) y += BAND_HEAD;
     for (const next of run.trees) {
       y = placeDown(next, x + STEP, y, out);
-      out.edges.push({ from: item.key, to: next.item.key });
+      // The row of those at rest is part of its lead.
+      if (next.item.size !== 'rest') out.edges.push({ from: item.key, to: next.item.key });
     }
     if (run.band === undefined) continue;
     const right = rightOf(out.items, run.trees.flatMap(keysOf));
@@ -318,7 +323,7 @@ function layoutGroup(group: LayoutGroup) {
 }
 
 /** A curve from the right side of one card to the left side of another. */
-export function wire(from: Box, to: Box): string {
+function wire(from: Box, to: Box): string {
   const a = { x: from.x + from.width, y: from.y + from.height / 2 };
   const b = { x: to.x, y: to.y + to.height / 2 };
   const bend = Math.max(CURVE_MIN, Math.abs(b.x - a.x) / 2);

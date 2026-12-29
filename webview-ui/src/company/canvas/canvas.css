@@ -450,6 +450,26 @@
   color: var(--color-text);
 }
 
+/* All workers of a lead with nothing to do */
+.cv-rest {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  cursor: pointer;
+  border: 1px dashed var(--color-border);
+  border-radius: 10px;
+  background: var(--color-panel);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.cv-rest:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
 /* Work */
 .cv-work {
   position: absolute;
@@ -558,40 +578,42 @@
 }
 .cv-edge {
   fill: none;
-  stroke: hsl(var(--face-hue) 45% 48%);
-  stroke-width: 2.5;
+  stroke: hsl(var(--face-hue) 45% 55%);
+  /* Seen from far away, too: `--hold` is eight pixels of the window. */
+  stroke-width: max(3px, var(--hold, 8px) * 0.25);
   stroke-linecap: round;
-  opacity: 0.4;
-}
-.cv-edge-dash {
-  fill: none;
-  stroke: var(--color-text-muted);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-dasharray: 3 15;
-  opacity: 0.6;
-  /* Twice when the work is new, then still. */
-  animation: cv-dash 700ms linear 2;
-}
-@keyframes cv-dash {
-  to {
-    stroke-dashoffset: -18;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-edge-dash {
-    animation: none;
-  }
+  stroke-linejoin: round;
 }
 .cv-wire[data-project='true'] .cv-edge {
   stroke: color-mix(in srgb, var(--color-status-active) 30%, var(--color-panel));
-  stroke-width: 3;
+}
+/* Dashes that rest: it waits. Dots: nobody is at work there. */
+.cv-wire[data-state='wait'] .cv-edge {
+  stroke-dasharray: 12 10;
+}
+.cv-wire[data-state='off'] .cv-edge {
+  opacity: 0.6;
+  stroke-dasharray: 1 9;
+}
+/* Work runs there: solid, wider and brighter, and still. */
+.cv-wire[data-state='run'] .cv-edge {
+  stroke: hsl(var(--face-hue) 80% 70%);
+  stroke-width: max(5px, var(--hold, 8px) * 0.375);
+}
+.cv-wire[data-state='ask'] .cv-edge {
+  stroke: var(--tile-asks);
+  stroke-width: max(5px, var(--hold, 8px) * 0.375);
+}
+/* The wires of the tile that is meant, and all the others while one is. */
+.cv-edges[data-lit='true'] .cv-wire {
+  opacity: 0.22;
+}
+.cv-edges[data-lit='true'] .cv-wire[data-lit='true'] {
   opacity: 1;
 }
-.cv-wire[data-state='wait'] .cv-edge {
-  stroke-width: 2;
-  stroke-dasharray: 2 8;
-  opacity: 0.6;
+.cv-wire[data-lit='true'] .cv-edge {
+  opacity: 1;
+  stroke-width: max(7px, var(--hold, 8px) * 0.5);
 }
 /* The round ports the wires run between. */
 .cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate, .cv-lead)::before,

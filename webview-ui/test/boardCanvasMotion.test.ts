@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import * as motion from '../src/company/canvas/motion.js';
 import { motionPlan, stands, wireTransform } from '../src/company/canvas/motion.js';
 
 const box = (x: number, y: number) => ({ x, y, width: 100, height: 40 });
@@ -65,6 +66,13 @@ describe('TC-LIGHT-01 the cost of standing by', () => {
     expect(sheets.length).toBeGreaterThan(1);
     for (const name of sheets)
       expect(readFileSync(new URL(name, folder), 'utf8'), name).not.toContain('infinite');
+  });
+  it('TC-WIRE-11 has no clock that moves the wires, nor dashes that run', () => {
+    expect(Object.keys(motion)).not.toContain('useFlow');
+    for (const name of ['canvas.css', 'tiles.css']) {
+      const sheet = readFileSync(new URL(`../src/company/canvas/${name}`, import.meta.url), 'utf8');
+      expect(sheet, name).not.toMatch(/cv-edge-dash|cv-dash|dashoffset/);
+    }
   });
 });
 
