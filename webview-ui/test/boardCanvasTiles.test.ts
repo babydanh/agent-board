@@ -93,6 +93,14 @@ describe('terminals on the canvas', () => {
     expect(new Set(gaps)).toEqual(new Set([96]));
   });
 
+  it('TC-ROW-06 stand right under the head, however many sessions of nobody there are', () => {
+    const [group] = scene;
+    const others = Array.from({ length: 12 }, (_, i) => job(`o${i}`));
+    const { items, frames } = layoutTiles([{ ...group, items: [...group.items, ...others] }]);
+    expect(frames.map(({ box: { y } }) => y)).toEqual(layout.frames.map(({ box: { y } }) => y));
+    const end = Math.max(...frames.map((one) => one.box.x + one.box.width));
+    for (const { key } of others) expect(items.get(key)!.x, key).toBeGreaterThan(end);
+  });
   it('TC-ROW-05 keep projects further from each other than the workers of one', () => {
     const between = (a: Box, b: Box) => b.x - a.x - a.width;
     const [shop, cup] = layout.frames.map((one) => one.box);

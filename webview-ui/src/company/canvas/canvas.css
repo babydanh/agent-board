@@ -853,6 +853,10 @@
   .cv-new {
     padding: 0 10px;
   }
+  /* The words do not fit beside the zoom; its label still says them. */
+  .cv-new span {
+    display: none;
+  }
   .cv-dock {
     right: 8px;
     bottom: 8px;

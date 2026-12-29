@@ -322,19 +322,22 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
   const slot = { x: Math.max(0, (wide - HEAD.width) / 2), y: -lift };
   const headAt = head && placeOf(head.item.key, moved);
   const headBox = head && place(head.item.key, headAt ?? slot, HEAD, to);
-  const loose = [
-    ...(head?.next.filter((next) => !directs(next)) ?? []),
-    ...roots.filter((root) => root.item.size !== 'lead'),
-  ];
   const beside = headBox ? slot.x + headBox.width + APART : 0;
   let y = -lift;
-  for (const tree of loose) y += placeTree(tree, { x: beside, y }, 1, places, to).height + GAP;
+  for (const tree of head?.next.filter((next) => !directs(next)) ?? [])
+    y += placeTree(tree, { x: beside, y }, 1, places, to).height + GAP;
+  const left = head ? Math.max(0, (HEAD.width - wide) / 2) : 0;
+  // Sessions of nobody stand right of all the projects: these stay close under the head.
+  const loose = roots.filter((root) => root.item.size !== 'lead');
+  const clear = head && blocks.length > 0 && y === -lift;
+  let looseY = y;
+  const looseX = clear ? Math.max(beside, left + wide + ASIDE) : beside;
+  for (const tree of loose)
+    looseY += placeTree(tree, { x: looseX, y: looseY }, 1, places, to).height + GAP;
+  if (!clear) y = looseY;
   if (head && headBox) places.set(head.item.key, headBox);
   const over = Math.max(headBox?.height ?? 0, y + lift - GAP);
-  const from = {
-    x: head ? Math.max(0, (HEAD.width - wide) / 2) : 0,
-    y: over > 0 ? over + 2 * LANE_ROOM : 0,
-  };
+  const from = { x: left, y: over > 0 ? over + 2 * LANE_ROOM : 0 };
   const boxes = rowOf(blocks, from, [...places.values()], moved);
   blocks.forEach(({ box, places: own }, i) => {
     for (const [key, one] of own)
