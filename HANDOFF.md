@@ -23,6 +23,13 @@ Người dùng: app phải tự phân bổ, "chịu khó phân phối lên cloud
 3. Đóng gói, báo người dùng trước khi đóng app, chờ lúc không có lượt test dài, rồi cài: `C:/Users/GIGABYTE/AppData/Local/Temp/claude/s/446364103069/scratchpad/cai2.ps1` (đổi tên bản sao lưu trước), mở bằng `V:/orchestra/Mo Orchestra.vbs`.
 4. Kiểm Gấu Trúc, và việc Salesbot trên danh3, danh4 (j545 tới j549, j560).
 
+5. **Nhắc khi việc xong (người dùng vừa than, 22:21): "sao task nào xong rồi tới đâu rồi nó không nhắc mình".** Nguyên nhân:
+   - `webview-ui/src/company/canvas/news.ts` `useNews` chỉ báo khi `visibilityState` khác `visible`; cửa sổ app nằm sau cửa sổ khác vẫn tính là `visible`, nên gần như không bao giờ báo. Nút "Báo khi xong hoặc hỏng" cũng phải bật tay.
+   - `rust/apps/desktop/src-tauri/src/waiting.rs` chỉ báo câu hỏi, không báo việc xong hay hỏng; `server.rs` `tell` bỏ qua khi app ở trước mặt, và chỉ báo một lần.
+   - Dự định: `waiting.rs` báo cả phần xong, phần hỏng và dự án xong hết bằng thông báo Windows, kể cả khi app ở trước mặt; câu hỏi để quá 2 phút thì nhắc lại một lần. Bỏ `useNews` trong app để không báo hai lần. Test đỏ trước, trong `waiting.rs`.
+6. **Salesbot rời cloud lúc 22:18** vì commit nền `e0b0ae86` chỉ có trên nhánh của thợ o19, còn thợ nhận việc là thợ khác (o37, o38). `own_work` mới gửi nhánh của chính thợ đó, chưa đủ cho ca này: cần gửi cả nhánh của phần đứng trước hoặc nhánh nền mà kế hoạch nêu.
+   Gấu Trúc (j542) đã xong 22:20.
+
 ## Đã thử
 
 - `instabox exec --timeout` quá 600 giây bị từ chối: chạy nền bằng `nohup setsid` rồi hỏi lại.
