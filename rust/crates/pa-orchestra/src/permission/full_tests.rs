@@ -470,6 +470,7 @@ fn looking_at_the_state_of_the_app_is_no_question() {
     for command in [
         "python - <<'E'\nimport json,os\nd=json.load(open(os.path.expanduser('~/.pixel-agents/orchestra.json'),encoding='utf-8'))\nprint(len(d))\nE",
         "node -e 'JSON.parse(require(\"fs\").readFileSync(process.env.USERPROFILE+\"/.pixel-agents/orchestra.json\"))'",
+        "python -c \"d=open('C:/u/.pixel-agents/orchestra.json').read(); print('worker' in d, 'waits' in d)\"",
         "cd V:/x && cat ~/.pixel-agents/orchestra.json 2>/dev/null | head -c 300",
         "Get-Content $HOME\\.pixel-agents\\orchestra.json",
     ] {
@@ -477,6 +478,7 @@ fn looking_at_the_state_of_the_app_is_no_question() {
     }
     for command in [
         "python -c \"import json; json.dump({}, open('C:/u/.pixel-agents/orchestra.json','w'))\"",
+        "python -c \"open('C:/u/.pixel-agents/orchestra.json','w+')\"",
         "echo {} > ~/.pixel-agents/orchestra.json",
         "echo {} >~/.pixel-agents/orchestra.json",
         "sed -i s/a/b/ ~/.pixel-agents/orchestra.json",

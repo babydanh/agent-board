@@ -526,15 +526,18 @@ fn must_ask(request: &Value, rights: Rights) -> bool {
 /// Who does what, as the app keeps it. No key is in it.
 const STATE_FILE: &str = ".pixel-agents/orchestra.json";
 /// Words of a command or a script that writes, moves or removes a file.
-const WRITES: [&str; 19] = [
+const WRITES: [&str; 22] = [
     "write",
     "dump(",
-    "'w",
-    "\"w",
+    "'w'",
+    "\"w\"",
     "'a'",
+    "r+",
     "\"a\"",
-    "'r+",
-    "\"r+",
+    "'wb",
+    "\"wb",
+    "'w+",
+    "\"w+",
     "'x'",
     "\"x\"",
     "unlink",
