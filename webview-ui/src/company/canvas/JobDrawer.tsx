@@ -8,6 +8,7 @@ import type {
   OrchestraProof,
 } from '../../../../core/src/orchestra.js';
 import { draftKey } from '../../orchestra/client.js';
+import MessageBox from '../../orchestra/desktop/MessageBox.js';
 import { useClient, useOrchestra, useTopic } from '../../orchestra/hooks.js';
 import { Icon } from '../components/Icon.js';
 import { type PartDetail, partKey } from './factory.js';
@@ -291,6 +292,7 @@ function SayBox({ detail: { ref, worker, project } }: Pick<Props, 'detail'>) {
       <button type="submit" className="cv-fx-send" disabled={!draft?.text.trim() || draft.busy}>
         {draft?.busy ? 'Đang gửi…' : 'Gửi'}
       </button>
+      <MessageBox orchestra={{ id }} jobId={jobId} />
     </form>
   );
 }

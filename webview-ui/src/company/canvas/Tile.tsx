@@ -25,6 +25,7 @@ import type {
 } from '../../../../core/src/orchestra.js';
 import { Ask } from '../../orchestra/Ask.js';
 import { draftKey } from '../../orchestra/client.js';
+import MessageBox from '../../orchestra/desktop/MessageBox.js';
 import { useClient, useOrchestra } from '../../orchestra/hooks.js';
 import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
@@ -368,6 +369,7 @@ function WriteBox({ id, jobId, name, placeholder, prompt }: WriteProps) {
         </button>
       )}
       {draft?.error && <p role="alert">{draft.error}</p>}
+      <MessageBox orchestra={{ id }} jobId={jobId} />
     </form>
   );
 }

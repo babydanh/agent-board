@@ -1101,6 +1101,16 @@
   border-radius: 7px;
   background: rgb(255 255 255 / 3%);
 }
+/* Under the box, on a line of its own; nothing while no image comes. */
+.cv-tile-say .imageNote:not(:empty) {
+  flex: 1 0 100%;
+  padding: 0 10px 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.cv-tile-say .imageNote.err {
+  color: var(--color-danger);
+}
 .cv-tile-say input {
   flex: 1;
   min-width: 0;

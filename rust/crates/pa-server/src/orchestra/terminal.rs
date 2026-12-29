@@ -101,6 +101,7 @@ struct Seen {
     /// When the user last typed something they have not sent.
     draft: Mutex<Option<Instant>>,
     over: Arc<AtomicBool>,
+    code: Arc<AtomicI64>,
 }
 
 impl Seen {
@@ -132,6 +133,10 @@ impl Screen for Seen {
         self.over.load(Ordering::Acquire)
     }
 
+    fn code(&self) -> i64 {
+        self.code.load(Ordering::Acquire)
+    }
+
     fn close(&self) {
         self.session.dispose();
     }
@@ -154,12 +159,17 @@ impl Screens for Shells {
             let (number, session) = self.run(program, start.folder).await?;
             session.resize(FIRST_SIZE.0, FIRST_SIZE.1);
             let over = Arc::new(AtomicBool::new(false));
-            let ended = Arc::clone(&over);
-            session.on_exit(move |_| ended.store(true, Ordering::Release));
+            let code = Arc::new(AtomicI64::new(0));
+            let (ended, with) = (Arc::clone(&over), Arc::clone(&code));
+            session.on_exit(move |code| {
+                with.store(code, Ordering::Release);
+                ended.store(true, Ordering::Release);
+            });
             let seen = Arc::new(Seen {
                 session: Arc::clone(&session),
                 draft: Mutex::default(),
                 over,
+                code,
             });
             let terminal = Terminal {
                 terminal_id: format!("t{number}"),
@@ -623,6 +633,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// TC-SCREEN-32: a program that ends at once leaves nothing to see but this.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_that_ends_by_itself_leaves_its_code() {
+        let (root, service, shells) = conductors().await;
+        let (program, flag) = if cfg!(windows) {
+            ("cmd.exe", "/c")
+        } else {
+            ("/bin/sh", "-c")
+        };
+        let start = screen::Start {
+            program: program.to_owned(),
+            args: vec![flag.to_owned(), "exit 3".to_owned()],
+            folder: root.to_string_lossy().into_owned(),
+            env: Vec::new(),
+        };
+        let screen = Screens::open(&shells, "o1", start).await.unwrap();
+        for _ in 0..200 {
+            if screen.has_ended() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(screen.has_ended());
+        assert_eq!(screen.code(), 3);
+        service.shutdown().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn only_unsent_words_of_the_user_count_as_typing() {
         let (root, service, shells) = conductors().await;
@@ -638,6 +676,7 @@ mod tests {
             session: Arc::clone(&session),
             draft: Mutex::default(),
             over: Arc::default(),
+            code: Arc::default(),
         };
         for (data, typing) in [
             ("\u{1b}[?1;2c", false),

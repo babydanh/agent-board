@@ -69,6 +69,10 @@ pub trait Screen: Send + Sync {
     fn is_typing(&self) -> bool;
     /// Its program is gone.
     fn has_ended(&self) -> bool;
+    /// What its program ended with; 0 while it runs, or when it left as it should.
+    fn code(&self) -> i64 {
+        0
+    }
     /// Ends its program.
     fn close(&self);
 }
@@ -320,7 +324,7 @@ pub(crate) async fn follow(
         follower = back;
         events.iter().for_each(tell);
         if ended {
-            return on_event(Event::Exited(""));
+            return on_event(Event::Exited(&why_ended(screen.code())));
         }
         looks += 1;
         if !shown && (follower.is_ready() || looks > SHOW_AFTER) {
@@ -345,6 +349,15 @@ pub(crate) async fn follow(
             submit(&*screen, &mut follower, &text).await;
             tell(&json!({ "type": "screen", "subtype": "written" }));
         }
+    }
+}
+
+/// The user sees no more of it than this: its terminal is gone.
+fn why_ended(code: i64) -> String {
+    if code == 0 {
+        String::new()
+    } else {
+        format!("cmd tắt với mã {code}")
     }
 }
 

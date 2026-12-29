@@ -434,6 +434,13 @@
   flex-basis: 100%;
   color: var(--color-danger);
 }
+.cv-fx-drawer .imageNote:not(:empty) {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.cv-fx-drawer .imageNote.err {
+  color: var(--color-danger);
+}
 .cv-fx-drawer input {
   flex: 1;
   box-sizing: border-box;
