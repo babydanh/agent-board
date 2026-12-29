@@ -8,7 +8,11 @@ fn asks(command: &str) -> bool {
 }
 
 /// None of these reaches anyone but this computer, or only shows things.
-const EVERYDAY: [&str; 105] = [
+const EVERYDAY: [&str; 109] = [
+    "python - <<'EOF'\nbody='''await t.key(\"Tab\", \"Tab\", 9); if (e.key === 'Enter') x()'''\nEOF",
+    "cat > a.ts <<'EOF'\nconst k = event.key;\nEOF\nbun a.ts",
+    "node -e \"rows.map((row) => row.key)\"",
+    "grep -n 'item.key' src/list.tsx",
     "for d in fix-a deploy-local; do head -c 90 $d/HANDOFF.md; done",
     "A='git archive HEAD'; $A -o /tmp/src.tar apps/api packages deploy",
     "cat ~/.pixel-agents/orchestra-head/projects.md",
@@ -248,6 +252,19 @@ const REACHES: [&str; 105] = [
     "cat server.pem",
     "cat certs/server.key",
 ];
+
+#[test]
+fn a_private_key_still_asks_by_any_usual_name() {
+    for command in [
+        "cat server.key",
+        "cat my-site.key",
+        "cat certs/x.key",
+        "cat *.key",
+        "python - <<'EOF'\nprint(open('private.key').read())\nEOF",
+    ] {
+        assert!(asks(command), "{command}");
+    }
+}
 
 #[test]
 fn everyday_work_never_asks() {

@@ -1023,6 +1023,20 @@ fn names_file(part: &str) -> bool {
     !part.starts_with('.') && part.chars().all(plain)
 }
 
+/// What a private key is usually named after; `event.key` in code is no file.
+const KEY_OWNERS: [&str; 12] = [
+    "server", "private", "priv", "tls", "ssl", "cert", "ca", "client", "host", "domain", "root",
+    "id",
+];
+
+/// Whether the `.key` in a word is a file and not a field of something in code.
+fn is_key_file(word: &str, part: &str) -> bool {
+    let Some(stem) = part.strip_suffix(".key") else {
+        return true;
+    };
+    word.contains(['/', '\\']) || stem.contains(['-', '*']) || KEY_OWNERS.contains(&stem)
+}
+
 /// These read a setting in JavaScript, and are no files.
 const WORDS_OF_CODE: [&str; 4] = ["process.env", "import.meta.env", "deno.env", "bun.env"];
 
@@ -1068,7 +1082,7 @@ fn names_key(word: &str) -> bool {
     parts(word).any(|part| {
         let ending = ending_of(&part);
         KEY_FILES.contains(&part.as_str())
-            || (KEY_ENDINGS.contains(&ending) && names_file(&part))
+            || (KEY_ENDINGS.contains(&ending) && names_file(&part) && is_key_file(word, &part))
             // With the token in it a child could answer in the user's place.
             || part == "orchestra-server.json"
             || (part.contains("credentials")
