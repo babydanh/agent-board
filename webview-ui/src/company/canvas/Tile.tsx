@@ -82,6 +82,8 @@ const OPENS = 'Bấm để mở cmd';
 const OPENS_LATER = 'Mở khi xong lượt';
 
 interface Row {
+  /** Who it is, when rows change their places: what was opened stays open. */
+  id?: string;
   text: string;
   state: JobState;
   /** Who has it and how far it is. */
@@ -509,10 +511,10 @@ function Fold({ line, rows }: { line: ReactNode; rows: readonly Row[] }) {
 function Rows({ rows }: { rows: readonly Row[] }) {
   return (
     <ul className="cv-tile-list">
-      {rows.map(({ text, state, note, onPress, rows: held }, at) => {
+      {rows.map(({ id, text, state, note, onPress, rows: held }, at) => {
         if (held)
           return (
-            <li key={at} data-state={state} title={text}>
+            <li key={id ?? at} data-state={state} title={text}>
               <details className="cv-held">
                 <summary>
                   <StateIcon state={state} label={wordsOf(state)} />
@@ -530,7 +532,7 @@ function Rows({ rows }: { rows: readonly Row[] }) {
           </>
         );
         return (
-          <li key={at} data-state={state} title={text}>
+          <li key={id ?? at} data-state={state} title={text}>
             {onPress ? (
               <button type="button" aria-label={`Tới ${text}`} onClick={onPress}>
                 {row}
@@ -584,6 +586,7 @@ function Work({ given: { now, next, last }, timing }: { given: Given; timing?: s
 /** The work it gave: how far the whole is, what moves and what waits for what. */
 function Parted({ tasks, onFind }: { tasks: readonly Task[]; onFind?: (task: Task) => void }) {
   const rowOf = (task: Task, note = task.note): Row => ({
+    id: task.jobId,
     text: task.title,
     state: task.state,
     note: [
@@ -601,6 +604,7 @@ function Parted({ tasks, onFind }: { tasks: readonly Task[]; onFind?: (task: Tas
   const rows = entries.map((entry) =>
     'tasks' in entry
       ? {
+          id: `held:${entry.key}`,
           text: `${entry.tasks.length} phần ${entry.words}`,
           state: 'wait' as const,
           rows: entry.tasks.map((task) =>

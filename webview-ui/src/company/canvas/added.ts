@@ -3,7 +3,7 @@
  * remembers when it first saw each one; what was there at the first look counts as old.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { Orchestra } from '../../../../core/src/orchestra.js';
 
@@ -14,9 +14,18 @@ const KEY = 'pixel-agents.seen-parts';
 /** How long a part counts as new. */
 const NEW_MS = 60 * 60_000;
 
-/** `seen` with the parts of `orchestras`; the same object when nothing came or left. */
+/**
+ * `seen` with the parts of `orchestras`; the same object when nothing came or left. A conductor that
+ * is gone is forgotten, but not while the list is empty: it may not have come yet.
+ */
 export function markSeen(seen: Seen, orchestras: readonly Orchestra[], now: number): Seen {
   let next: Record<string, Readonly<Record<string, number>>> | undefined;
+  const there = new Set(orchestras.map(({ id }) => id));
+  for (const id of Object.keys(seen)) {
+    if (there.size === 0 || there.has(id)) continue;
+    next ??= { ...seen };
+    delete next[id];
+  }
   for (const { id, jobs, role } of orchestras) {
     if (role === 'worker') continue;
     const before = seen[id];
@@ -53,7 +62,8 @@ function readSeen(): Seen {
   }
 }
 
-export function useAdded(orchestras: readonly Orchestra[], now: number): Set<string> {
+/** The new parts; the same set until something comes, leaves or the clock moves. */
+export function useAdded(orchestras: readonly Orchestra[], now: number): ReadonlySet<string> {
   const [seen, setSeen] = useState(readSeen);
   const next = markSeen(seen, orchestras, now);
   if (next !== seen) setSeen(next);
@@ -64,5 +74,5 @@ export function useAdded(orchestras: readonly Orchestra[], now: number): Set<str
       // Storage is optional in embedded and restricted browser contexts.
     }
   }, [next]);
-  return addedSince(next, now);
+  return useMemo(() => addedSince(next, now), [next, now]);
 }

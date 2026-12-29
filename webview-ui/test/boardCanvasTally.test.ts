@@ -319,3 +319,19 @@ describe('TC-TALLY-10 the small card of a narrow window', () => {
     expect(card()).toContain('1 con đang chạy');
   });
 });
+
+describe('TC-TALLY-11 a whole round that is new', () => {
+  it('is the whole: the bar is not full while most of it still runs', () => {
+    const jobs = [job('a', { state: 'done' }), job('b'), job('c')];
+    const added = new Set(['film:a', 'film:b', 'film:c']);
+    const [group] = taskGroups([film(jobs)], { added });
+    expect([group.done, group.total, group.added]).toEqual([1, 3, 0]);
+  });
+});
+
+describe('TC-TALLY-12 what is remembered', () => {
+  it('drops a conductor that is gone once others are told of', () => {
+    const seen = markSeen({}, [film([job('a')]), one('old', { jobs: [job('b')] })], NOW);
+    expect(Object.keys(markSeen(seen, [film([job('a')])], NOW))).toEqual(['film']);
+  });
+});

@@ -29,17 +29,31 @@ interface Props {
 
 const isOver = ({ state }: Task) => state === 'done' || state === 'failed' || state === 'stopped';
 
+/** Where each row stands. A row inside a closed group is nowhere. */
+function placesOf(list: HTMLElement | null) {
+  const rows = Array.from(list?.querySelectorAll<HTMLElement>('[data-row]') ?? []).filter(
+    (row) => !row.closest('details.cv-held:not([open])'),
+  );
+  return { rows, places: new Map(rows.map((row) => [row.dataset.row!, row.offsetTop])) };
+}
+
 /** A row that changed its place glides there; only when the order changes, not at each line. */
 function useGlide(order: string) {
   const list = useRef<HTMLDivElement>(null);
   const last = useRef(new Map<string, number>());
+  // A group that opens or closes moves the rows below it: they glide from where they are now.
   useLayoutEffect(() => {
-    // A row inside a closed group is nowhere.
-    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []).filter(
-      (row) => !row.closest('details.cv-held:not([open])'),
-    );
+    const box = list.current;
+    const again = () => {
+      last.current = placesOf(box).places;
+    };
+    box?.addEventListener('toggle', again, true);
+    return () => box?.removeEventListener('toggle', again, true);
+  }, []);
+  useLayoutEffect(() => {
+    const { rows, places } = placesOf(list.current);
     const before = last.current;
-    last.current = new Map(rows.map((row) => [row.dataset.row!, row.offsetTop]));
+    last.current = places;
     if (before.size === 0 || quiet()) return;
     const moved = rows.flatMap((row) => {
       const was = before.get(row.dataset.row!);

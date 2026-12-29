@@ -530,9 +530,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
   );
   const now = useNow();
   const added = useAdded(props.orchestras, now);
-  // Not memoised: `added` is new at each look, and a tile compares what it gets by value.
-  const tasks = new Map(
-    taskGroups(props.orchestras, { now, added }).map((group) => [group.id, group.tasks]),
+  const tasks = useMemo(
+    () =>
+      new Map(taskGroups(props.orchestras, { now, added }).map((group) => [group.id, group.tasks])),
+    [props.orchestras, now, added],
   );
   // Told from the corner, which is not known yet when the page opens again.
   const [left, top] = [x + base.corner.x * k, y + base.corner.y * k];

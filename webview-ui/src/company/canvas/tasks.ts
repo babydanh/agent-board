@@ -62,7 +62,10 @@ export interface Tally {
   waiting: number;
   asking: number;
   failed: number;
-  /** New and not done: kept out of `total`, so that adding work does not take the bar back. */
+  /**
+   * New and not done: kept out of `total`, so that adding work does not take the bar back. None
+   * while all of it is new: there is no older whole to hold on to.
+   */
   added: number;
   /** Open parts whose title is open more than once. */
   doubled: number;
@@ -255,7 +258,8 @@ function weigh(tasks: Task[]): Task[] {
 
 export function tally(tasks: readonly Task[]): Tally {
   const counted = tasks.filter((task) => !task.spare);
-  const fresh = counted.filter((task) => task.isNew && task.state !== 'done');
+  const older = counted.some((task) => !task.isNew);
+  const fresh = older ? counted.filter((task) => task.isNew && task.state !== 'done') : [];
   const of = (state: JobState) => counted.filter((task) => task.state === state).length;
   return {
     done: of('done'),
