@@ -56,6 +56,7 @@ import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
 import { atRest } from './roles.js';
+import { givenTo } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -116,6 +117,8 @@ export interface BoardCanvasProps {
   asked?: readonly Asked[];
   /** The item that is open at the desk; another `round` goes to its tile again. */
   answering?: { id: string; round: number };
+  /** The tile the user looks for from the list of work; another `round` goes there again. */
+  finding?: { key: string; round: number };
   /** Opens an item at the desk. */
   onAnswer?: (id: string) => void;
   onCamera: (camera: CanvasPrefs['camera']) => void;
@@ -576,6 +579,22 @@ export function BoardCanvas(props: BoardCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each item that is opened
   }, [asker, answering?.id, answering?.round, width === 0, placed]);
 
+  // Pressed in the list: its tile comes into sight as soon as it is drawn.
+  const { finding } = props;
+  const foundBox = finding && layout.items.get(finding.key);
+  const isThere = foundBox !== undefined;
+  useEffect(() => {
+    if (foundBox === undefined || width === 0 || !placed) return;
+    move({
+      type: 'aim',
+      box: foundBox,
+      beside: props.beside ?? 0,
+      reserved: DOCK_SPACE,
+      least: ANSWER_ZOOM,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each press
+  }, [finding?.key, finding?.round, isThere]);
+
   const [focused, setFocused] = useState<string | null>(null);
   const [live, setLive] = useState<string | null>(null);
   /** The tile that fills the window. */
@@ -589,7 +608,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // A big canvas draws only the cards near the window; the wires stay.
   const light = items.length > LIGHT_ABOVE && placed;
   const drawn = ({ item }: { item: CanvasItem }) =>
-    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused, wide, asker], camera);
+    isDrawn(
+      light,
+      layout.items.get(item.key),
+      item.key,
+      [chosen, focused, wide, asker, finding?.key],
+      camera,
+    );
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
     <div
@@ -637,6 +662,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
           folded={!full && moved[item.key]?.folded === true}
           asked={askedOn.on.get(item.key)}
           answered={asker === item.key}
+          given={job ? undefined : givenTo(props.orchestras, conductor.id)}
+          found={finding?.key === item.key}
           onAnswer={props.onAnswer}
           live={live === item.key}
           onLive={() => setLive(item.key)}
@@ -731,7 +758,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
   };
   const stateOf = (group: CanvasGroup, edge: CanvasEdge) => {
     const gated = group.items.find((item) => gateKey(item.key) === edge.to);
-    if (gated === undefined) return wireInto(faces.get(edge.to));
+    if (gated === undefined) {
+      const face = faces.get(edge.to);
+      const conductor =
+        face?.subject.kind === 'conductor' ? conductors.get(face.subject.id) : undefined;
+      return conductor && atRest(conductor) ? 'off' : wireInto(face);
+    }
     const checking = gated.kind === 'face' && gated.face.mood === 'work';
     return checking && gated.children.every((one) => faces.get(one.key)?.job?.state !== 'run')
       ? 'run'

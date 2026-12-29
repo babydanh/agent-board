@@ -16,7 +16,7 @@ use crate::wire::{
     Account, App, ChatBody, ChatItem, Engine, Habit, Job, JobState, LogKind, LogLine, Orchestra,
     OrchestraState, Plan, Role, Talk,
 };
-use crate::{habit, lavish, omp, permission, plan, prompt};
+use crate::{habit, lavish, omp, permission, plan, prompt, steps};
 
 mod assign;
 mod at_desk;
@@ -34,7 +34,7 @@ pub use watch::{is_check, proof_of};
 
 pub(crate) use crate::git::Worktree;
 pub(crate) use assign::Terms;
-pub use assign::{Work, heavy_waits};
+pub use assign::{Work, heavy_waits, share_steps};
 pub use places::hand_out;
 mod screen;
 mod seats;
@@ -143,8 +143,6 @@ pub enum Effect {
 const DESTROYS: &str = "Refused by the app: this throws away work nobody can get back. Commit it \
 on a branch of its own instead.";
 const HEAD_DENIED: &str = "Bash,PowerShell,Monitor,Edit,Write,NotebookEdit,Agent,Task,ListAgents";
-/// A worker is the last step: it gives nothing further down.
-const WORKER_DENIED: &str = "Agent,Task";
 /// The head and a project only direct.
 const PROJECT_DENIED: &str = "Edit,Write,NotebookEdit,Agent,Task";
 /// Who checks reads and runs, and changes nothing.
@@ -644,12 +642,8 @@ impl Conductor {
             Some(Role::Lead) => (prompt::HEAD.to_owned(), Some(HEAD_DENIED)),
             Some(Role::Worker) => {
                 let who = format!("Your name in the app: {}.\n", self.name);
-                let denied = if self.is_checker() {
-                    CHECKER_DENIED
-                } else {
-                    WORKER_DENIED
-                };
-                (format!("{}{who}", prompt::WORKER), Some(denied))
+                let denied = self.is_checker().then_some(CHECKER_DENIED);
+                (format!("{}{who}", prompt::WORKER), denied)
             }
             None if self.parent.is_some() => (
                 format!("{}{}", prompt::CONDUCTOR, prompt::WITH_WORKERS),
@@ -1830,6 +1824,13 @@ impl Conductor {
                     self.jobs[at].blame(event["summary"].as_str());
                 }
                 self.end_job(at, state, now);
+                // A turn follows in which it reads what came back: until then its work is not over.
+                if let (Some(process), Some(_)) = (&mut self.process, &self.doing)
+                    && !process.busy
+                {
+                    process.busy = true;
+                    process.hollow = Some(now);
+                }
             }
             _ => {}
         }
@@ -2063,6 +2064,12 @@ impl Conductor {
     }
 
     fn on_words(&mut self, text: &str, now: i64) {
+        let (text, steps) = steps::take(text);
+        let text = text.as_str();
+        if let (Some(steps), Some(work)) = (steps, &mut self.doing) {
+            work.steps = steps;
+            self.changed();
+        }
         let (shown, planned) = plan::take(text);
         let (shown, habit) = habit::take(&shown);
         let (shown, pages) = lavish::take(&shown);

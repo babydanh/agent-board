@@ -46,7 +46,15 @@ export interface OrchestraProof {
   file?: string;
 }
 
+/** One step of a worker's work, as it wrote it down itself. */
+export interface OrchestraStep {
+  text: string;
+  state: JobState;
+}
+
 export interface OrchestraJob {
+  /** What who does it marked: to come, under way, over. */
+  steps?: OrchestraStep[];
   /** What the app saw that proves it, oldest first, over all its attempts. */
   proofs?: OrchestraProof[];
   /** The last thing a child on another machine said. */

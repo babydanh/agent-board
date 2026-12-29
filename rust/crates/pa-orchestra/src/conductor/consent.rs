@@ -196,7 +196,8 @@ impl Conductor {
             return None;
         }
         // The app presses a plan itself with the question off: until then nothing starts twice.
-        let free = !self.consent.ask && self.consent.pending.is_none();
+        // A worker's part was let start as a whole.
+        let free = self.is_worker() || (!self.consent.ask && self.consent.pending.is_none());
         let refusal = if free || nested {
             None
         } else if self.consent.pending.is_some() || self.consent.approved.is_empty() {

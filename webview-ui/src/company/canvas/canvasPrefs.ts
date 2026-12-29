@@ -25,6 +25,8 @@ export interface CanvasPrefs {
   panel: boolean;
   /** The desk stays open beside the canvas. */
   desk: boolean;
+  /** The list of all work stands at the side. */
+  tasks: boolean;
   /** The terminals the user stretched, folded or put somewhere, by key. */
   moved: MovedTiles;
 }
@@ -36,6 +38,7 @@ export const DEFAULT_PREFS: CanvasPrefs = {
   notify: false,
   panel: true,
   desk: false,
+  tasks: true,
   moved: {},
 };
 
@@ -65,6 +68,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
       notify: value?.['notify'] === true,
       panel: value?.['panel'] !== false,
       desk: value?.['desk'] === true,
+      tasks: value?.['tasks'] !== false,
       moved: parseMoved(value?.['moved']),
     };
   } catch {

@@ -846,6 +846,13 @@ function fold(conductor: CanvasItem, resting: CanvasFace[]): void {
 const isDone = (item: CanvasItem) =>
   item.kind === 'face' && item.face.job?.state === 'done' && !item.face.selected;
 
+/** One that failed is still told while the worker it belongs to is at it. */
+const isClosed = (item: CanvasItem, rests: boolean) =>
+  isDone(item) ||
+  (item.kind === 'face' &&
+    !item.face.selected &&
+    (item.face.job?.state === 'stopped' || (rests && item.face.job?.state === 'failed')));
+
 /** The first view frames the first group: what a conductor directs is drawn before the rest. */
 export function ledFirst(groups: CanvasGroup[]): CanvasGroup[] {
   const led = (group: CanvasGroup) =>
@@ -1155,9 +1162,11 @@ function treeUnder(
       : under.map((one) => treeUnder(one, input, head));
   // Work given below is the card of who has it; what is done and at rest is history.
   const rests = item.face.mood === 'idle' || item.face.mood === 'sleep';
+  // A worker's own subagent closes with its work; what it brought stands in the list of the work.
+  const closed = (child: CanvasItem) =>
+    conductor.role === 'worker' ? isClosed(child, rests) : rests && isDone(child);
   const own = item.children.filter(
-    (child) =>
-      child.kind !== 'face' || (child.face.job?.to === undefined && !(rests && isDone(child))),
+    (child) => child.kind !== 'face' || (child.face.job?.to === undefined && !closed(child)),
   );
   item.children = [...below, ...own];
   if (conductor.id === head.id || below.length === 0) return item;

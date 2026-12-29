@@ -25,6 +25,7 @@ mod question;
 pub mod redact;
 pub mod screen;
 pub mod service;
+mod steps;
 pub mod store;
 pub mod wire;
 

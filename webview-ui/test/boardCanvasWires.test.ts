@@ -13,6 +13,10 @@ describe('wires of the workflow', () => {
     expect(wireInto(face('idle', 'done'))).toBe('on');
     expect(wireInto(face('work'))).toBe('run');
     expect(wireInto(undefined)).toBe('on');
+    // Who waits for the user is found along the wire, and so is who sleeps.
+    expect(wireInto(face('waiting', 'ask'))).toBe('ask');
+    expect(wireInto(face('waiting'))).toBe('ask');
+    expect(wireInto(face('sleep'))).toBe('off');
   });
 
   it('never says work was merged that it cannot know of', () => {

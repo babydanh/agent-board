@@ -116,3 +116,9 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 - [x] 7.10 Projects keep standing in one row: one that grows pushes the others to the side, one dropped along the row takes its turn there, workers stand two below each other; places from the older layout are let go once. Check: `vitest run test/boardCanvasTiles` → 0
 - [x] 7.11 A page a program made opens by itself beside the canvas, without taking the keyboard or the place of an answer being written. Check: `vitest run test/boardCanvasDesk` → 0, responsive-check with 0 overflow
 - [x] 7.12 With full rights `t.key(…)` and `event.key` in code are no key file and ask nothing. Check: `cargo test -p pa-orchestra` → 0
+- [x] 7.13 A worker whose child in the background ends goes on by itself, and a note that comes in the meantime is not lost. Check: `cargo test -p pa-orchestra` → 0
+- [x] 7.14 Light work passes heavy work that waits for its turn. Check: `cargo test -p pa-orchestra` → 0
+- [x] 7.15 A worker writes the steps of its work in a `steps` block: hidden from the talk, shown with the job of who gave it. Check: `cargo test -p pa-orchestra --test checklist` → 0
+- [x] 7.16 A worker may start children of its own for reading and searching, at most two at a time by its instructions; they stand below it, joined by a wire, and leave when done. Check: `cargo test -p pa-orchestra --test checklist` and `vitest run test/boardCanvasTasks` → 0
+- [x] 7.17 Every tile shows its state as a sign, a word and an edge, its list or steps, and whether it runs in the cloud or on this computer; a worker at rest keeps its place, dotted, with "Gỡ" and "Gọi dậy". Check: `vitest run test/boardCanvasTasks test/boardCanvasWires` → 0
+- [x] 7.18 A panel gathers all work by project with progress, steps and what each waits for; pressing a job marks its tile and brings it into view. Check: `vitest run test/boardCanvasTasks` → 0, responsive-check with 0 overflow

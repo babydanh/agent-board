@@ -11,7 +11,7 @@ use super::fields;
 use super::watch::{Watch, keep, pictures};
 use super::{Conductor, Effect};
 use crate::wire::LogKind;
-use crate::wire::{ChatBody, JobState, Proof};
+use crate::wire::{ChatBody, JobState, Proof, Step};
 
 /// Lines of a report that show on the job above.
 const REPORT_LINES: usize = 3;
@@ -72,6 +72,9 @@ pub struct Work {
     /// Stopped under way: whatever was said so far is no report.
     #[serde(default)]
     broken: bool,
+    /// Its steps, as the worker marked them last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) steps: Vec<Step>,
     /// What the app saw that proves it, once it is over.
     #[serde(skip)]
     pub proofs: Vec<Proof>,
@@ -112,6 +115,28 @@ pub fn heavy_waits(all: &[Conductor], at: usize) -> bool {
     let heavy = all[at].inbox.first().is_some_and(|work| work.heavy);
     let running = |c: &Conductor| c.doing.iter().flat_map(Work::jobs).any(|work| work.heavy);
     heavy && all.iter().any(running)
+}
+
+/// Puts the steps each worker marked on the job above that it does. `true` when any is new.
+pub fn share_steps(all: &mut [Conductor]) -> bool {
+    let doing = all.iter().filter_map(|c| c.doing.as_ref());
+    let marked: Vec<(String, String, Vec<Step>)> = doing
+        .filter(|work| !work.steps.is_empty())
+        .map(|work| (work.from.clone(), work.job.clone(), work.steps.clone()))
+        .collect();
+    let mut new = false;
+    for (from, id, steps) in marked {
+        let Some(giver) = all.iter_mut().find(|c| c.id == from) else {
+            continue;
+        };
+        let job = giver.jobs.iter_mut().find(|job| job.wire.id == id);
+        if let Some(job) = job.filter(|job| !job.over() && job.wire.steps != steps) {
+            job.wire.steps = steps;
+            giver.changed();
+            new = true;
+        }
+    }
+    new
 }
 
 /// A job given below that may start now.
@@ -187,6 +212,7 @@ impl Conductor {
                 head: terms.head,
                 look: String::new(),
                 broken: false,
+                steps: Vec::new(),
                 proofs: Vec::new(),
                 done: terms.done,
                 check: terms.check,
@@ -651,6 +677,12 @@ impl Conductor {
         job.end(state, now);
         if state == JobState::Failed {
             job.wire.error = Some(words.clone());
+        } else {
+            // Its report came in place of the last mark.
+            let last = job.wire.steps.iter_mut();
+            for step in last.filter(|step| step.state == JobState::Run) {
+                step.state = JobState::Done;
+            }
         }
         let cut = if words.len() > REPORT_BYTES {
             " (App: phần cuối bị cắt vì quá dài)"

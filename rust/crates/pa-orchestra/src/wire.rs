@@ -144,6 +144,15 @@ pub struct Proof {
     pub file: Option<String>,
 }
 
+/// One step of a worker's work, as it wrote it down itself: to come, under way or over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    /// What is done in it.
+    pub text: String,
+    /// Where it stands.
+    pub state: JobState,
+}
+
 /// One subagent's work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -203,6 +212,9 @@ pub struct Job {
     /// What the app saw that proves it, oldest first, over all its attempts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<Proof>,
+    /// Its steps, as who does it marked them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
 }
 
 /// One part of a plan the user has not answered.

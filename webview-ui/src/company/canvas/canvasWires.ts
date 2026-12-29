@@ -2,7 +2,8 @@
 
 import type { CanvasFace } from './canvasModel.js';
 
-export type WireState = 'run' | 'wait' | 'on';
+/** `ask`: it leads to who waits for the user; `off`: to who sleeps. */
+export type WireState = 'run' | 'wait' | 'ask' | 'off' | 'on';
 
 const ENDED = new Set(['done', 'stopped']);
 
@@ -11,7 +12,9 @@ export function wireInto(face: CanvasFace | undefined): WireState {
   if (face === undefined) return 'on';
   const state = face.job?.state;
   if (state === 'wait') return 'wait';
-  return (state ? state === 'run' || state === 'ask' : face.mood === 'work') ? 'run' : 'on';
+  if (state === 'ask' || (!state && face.mood === 'waiting')) return 'ask';
+  if (!state && face.mood === 'sleep') return 'off';
+  return (state ? state === 'run' : face.mood === 'work') ? 'run' : 'on';
 }
 
 export function gateLabel(lead: CanvasFace, children: readonly CanvasFace[]): string {

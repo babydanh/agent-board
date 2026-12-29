@@ -76,7 +76,7 @@ export const frameKey = (lead: string): string => `frame:${lead}`;
 const WIDTH = 460;
 const HEAD = { width: 600, height: 340 };
 const LEAD = { width: WIDTH, height: 520 };
-const WORKER = { width: WIDTH, height: 270 };
+const WORKER = { width: WIDTH, height: 320 };
 /** What it was asked, the end of what it said, and the box to write to it. */
 const RESTING = { width: WIDTH, height: 168 };
 /** The height of a folded tile: its bar and the border. */
@@ -170,13 +170,12 @@ function placeTree(tree: Tree, given: Point, depth: number, places: Places, to: 
   const others = tree.next.filter((one) => !one.item.peer);
   const box = place(key, at, sizeOf(tree.item, depth), to);
   places.set(key, box);
-  const rows = others.every((one) => one.next.length === 0) ? ROWS : Infinity;
   const first = box.height + GAP;
   let [x, wide, down, tall] = [0, box.width, first, first];
   others.forEach((next, i) => {
-    if (i > 0 && i % rows === 0) [x, down] = [wide + GAP, first];
+    if (i > 0 && i % ROWS === 0) [x, down] = [wide + GAP, first];
     const size = follow(next, { x: at.x + x + INDENT, y: at.y + down }, depth + 1);
-    to.links.push({ from: key, to: next.item.key, how: i < rows ? 'below' : 'past' });
+    to.links.push({ from: key, to: next.item.key, how: i < ROWS ? 'below' : 'past' });
     wide = Math.max(wide, x + INDENT + size.width);
     down += size.height + GAP;
     tall = Math.max(tall, down);

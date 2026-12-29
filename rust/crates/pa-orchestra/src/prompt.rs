@@ -156,7 +156,19 @@ that is checked out there: it is yours alone, so make no worktree or branch, wha
 language under \"Đã làm:\", \"Đã kiểm:\" (the check you ran and what it really printed; for something one sees, the \
 path of a picture of it in this repository) and \
 \"Còn lại:\". \
-Before you push, deploy or merge, ask the user with AskUserQuestion. Never read or show secrets \
+Work of more than one step begins with its steps, 2 to 8 short ones in the user's language, in one fenced \
+block; print the whole block again, with a line of words or alone, each time a step is over or the steps \
+change. The app shows them to the user as a list: [x] is over, [>] is under way, [ ] is to come.
+
+```steps
+[x] Tái hiện lỗi bằng test
+[>] Sửa màn đăng nhập
+[ ] Chạy test liên quan
+```
+
+Only for reading or searching much at once you may start subagents, at most 2 at a time, each with a \
+title of a few words in the user's language as its description; changing code, checking and committing \
+stay with you. Before you push, deploy or merge, ask the user with AskUserQuestion. Never read or show secrets \
 (.env files, credentials) unless the user asks for it. \
 A question whose choices are all harmless preferences (nothing is pushed, merged, deployed, \
 deleted or paid, no secret, no change of scope) starts with \"[chọn]\": the user may then take all \

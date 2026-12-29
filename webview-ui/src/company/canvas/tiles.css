@@ -221,8 +221,32 @@
   stroke-width: 1.8;
   opacity: 0.55;
 }
+/* What runs moves along the wire, a few pictures a second: smooth ones cost the whole window. */
 .cv-group[data-tiles='true'] .cv-edge-dash {
-  display: none;
+  stroke: hsl(var(--face-hue) 85% 74%);
+  stroke-width: 2.2;
+  stroke-dasharray: 8 8;
+  opacity: 1;
+  animation: cv-flow 1.6s steps(8) infinite;
+}
+@keyframes cv-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-group[data-tiles='true'] .cv-edge-dash {
+    animation: none;
+  }
+}
+.cv-group[data-tiles='true'] .cv-wire[data-state='ask'] .cv-edge {
+  stroke: var(--tile-asks);
+  stroke-width: 2.4;
+  opacity: 1;
+}
+.cv-group[data-tiles='true'] .cv-wire[data-state='off'] .cv-edge {
+  stroke-dasharray: 2 7;
+  opacity: 0.5;
 }
 .cv-group[data-tiles='true'] .cv-wire[data-state='wait'] .cv-edge {
   stroke-dasharray: none;
@@ -230,7 +254,7 @@
 }
 .cv-group[data-tiles='true'] .cv-wire[data-state='run'] .cv-edge {
   stroke: hsl(var(--face-hue) 75% 66%);
-  opacity: 0.9;
+  opacity: 0.35;
 }
 .cv-group[data-tiles='true'] .cv-wire[data-head='true'] .cv-edge {
   stroke: #7f849c;
@@ -313,8 +337,14 @@
 .cv-tile[data-head='true'] {
   border: 2px solid #8f93a8;
 }
+.cv-tile:is([data-state='done'], [data-state='run'], [data-state='failed']) {
+  border-color: color-mix(in srgb, var(--state) 55%, var(--color-hairline));
+}
 .cv-tile[data-asks='true'] {
   border: 2px solid var(--tile-asks);
+}
+.cv-tile[data-found='true'] {
+  box-shadow: 0 0 0 4px hsl(var(--face-hue) 85% 72% / 65%);
 }
 .cv-tile[data-selected='true'],
 .cv-tile:focus-within {
@@ -400,6 +430,272 @@
   color: var(--color-text-secondary);
   font-size: 14px;
   line-height: 1.35;
+}
+/* How a piece of work stands: one colour and one sign for it, on a tile, in a list and on a wire. */
+.cv-shell [data-state='done'] {
+  --state: var(--color-status-success);
+}
+.cv-shell [data-state='run'] {
+  --state: var(--color-accent);
+}
+.cv-shell [data-state='ask'] {
+  --state: var(--tile-asks);
+}
+.cv-shell [data-state='failed'] {
+  --state: var(--color-danger);
+}
+.cv-shell :is([data-state='wait'], [data-state='rest'], [data-state='stopped']) {
+  --state: var(--color-text-muted);
+}
+.cv-state {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--state, currentColor);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--state, currentColor);
+}
+.cv-tile-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  color: var(--state);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Work in the cloud is told from work on this computer at a glance. */
+.cv-place {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  vertical-align: middle;
+}
+.cv-place i {
+  font-style: normal;
+}
+/* In a narrow bar the sign alone: its name is told under the pointer and in the list. */
+.cv-tile {
+  container: tile / inline-size;
+}
+@container tile (max-width: 480px) {
+  .cv-tile > header {
+    gap: 5px;
+  }
+  .cv-tile > header .cv-tile-mark {
+    flex-shrink: 1;
+    min-width: 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cv-tile > header .cv-place[data-cloud='true'] {
+    padding: 0 4px;
+  }
+  .cv-tile > header .cv-place i {
+    display: none;
+  }
+}
+.cv-place[data-cloud='true'] {
+  padding: 0 7px;
+  border-radius: 20px;
+  background: rgb(137 220 235 / 16%);
+  color: #89dceb;
+  font-weight: 600;
+}
+.cv-tile-list {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-tile-list[data-wide='true'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+.cv-tile-list li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.cv-tile-list li[data-state='run'],
+.cv-tile-list li[data-state='ask'] {
+  color: var(--color-text);
+}
+:is(.cv-tile-list li, .cv-task, .cv-task li)[data-state='done'] {
+  color: var(--color-text-muted);
+}
+/* All the work, beside the canvas; TASKS_SPACE in CanvasShell.tsx is its width and margins. */
+.cv-tasks {
+  position: absolute;
+  z-index: 5;
+  top: 14px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(364px, calc(100% - 32px));
+  max-height: calc(100% - 78px);
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: 14px;
+  background: var(--color-panel);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 40%);
+  color: var(--color-text);
+}
+.cv-tasks > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 4px 14px;
+}
+.cv-tasks h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.cv-tasks button {
+  cursor: pointer;
+}
+.cv-tasks > header button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--color-text-muted);
+}
+.cv-tasks-tabs {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 10px 8px;
+}
+.cv-tasks-tabs button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  font-size: 13.5px;
+}
+.cv-tasks-tabs button[aria-pressed='true'] {
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 600;
+}
+.cv-tasks :is(header, .cv-tasks-tabs) button:hover,
+.cv-task:is(button):hover,
+.cv-task summary:hover {
+  background: var(--color-hover);
+}
+.cv-tasks-list {
+  position: relative;
+  min-height: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hover) transparent;
+}
+.cv-tasks-list > p {
+  margin: 6px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+.cv-tasks h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 6px 4px;
+  color: hsl(var(--face-hue) 85% 76%);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.cv-tasks h3 i {
+  flex: 1;
+  height: 5px;
+  border-radius: 5px;
+  background: linear-gradient(
+    to right,
+    var(--color-status-success) var(--done),
+    var(--color-hover) var(--done)
+  );
+}
+.cv-tasks h3 span:last-child,
+.cv-task em {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.cv-task {
+  margin-bottom: 2px;
+  border-radius: 10px;
+}
+.cv-task[open] {
+  background: var(--color-raised);
+}
+.cv-task:is(button),
+.cv-task summary {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 0 9px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 10px;
+  text-align: left;
+  list-style: none;
+  cursor: pointer;
+}
+.cv-task summary::-webkit-details-marker {
+  display: none;
+}
+.cv-task :is(b, small) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.cv-task b {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.cv-task small {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.cv-task .cv-state {
+  margin-top: 1px;
+}
+.cv-task ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px 9px 35px;
+  list-style: none;
+}
+.cv-task li {
+  display: flex;
+  gap: 7px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.cv-task li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cv-task li .cv-state {
+  width: 16px;
+  height: 16px;
 }
 .cv-tile-what:empty {
   display: none;
@@ -809,13 +1105,42 @@
 .board-canvas[data-tiny='true'] .cv-tile-what {
   font-size: 32px;
 }
-.board-canvas[data-tiny='true'] .cv-tile-what span {
+.board-canvas[data-tiny='true'] .cv-tile-role[data-role='worker'],
+.board-canvas[data-tiny='true'] .cv-tile > header small:not(:has(*)),
+.board-canvas[data-tiny='true'] .cv-tile-list li:nth-child(n + 4) {
+  display: none;
+}
+.board-canvas[data-tiny='true'] .cv-place {
+  font-size: 28px;
+}
+.board-canvas[data-tiny='true'] .cv-tile > header .cv-place i {
+  display: inline;
+}
+.board-canvas[data-tiny='true'] .cv-place[data-cloud='false'] {
+  display: none;
+}
+.board-canvas[data-tiny='true'] .cv-tile-mark {
+  gap: 10px;
+  font-size: 30px;
+}
+.board-canvas[data-tiny='true'] :is(.cv-tile-mark, .cv-tile-list) .cv-state {
+  width: 34px;
+  height: 34px;
+}
+.board-canvas[data-tiny='true'] .cv-tile-list[data-wide='true'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.board-canvas[data-tiny='true'] .cv-tile-list li span {
+  display: block;
+  white-space: nowrap;
+}
+.board-canvas[data-tiny='true'] .cv-tile-what > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   white-space: normal;
 }
-.board-canvas[data-tiny='true'] .cv-tile-what span:first-child:not(:only-child) {
+.board-canvas[data-tiny='true'] .cv-tile-what > span:first-child:not(:only-child) {
   display: none;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header .session-face {

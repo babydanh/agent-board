@@ -91,6 +91,7 @@ import { RouteProvider } from './routeContext.js';
 import { Settings } from './Settings.js';
 import { SidePanel } from './SidePanel.js';
 import { SignInNote } from './SignInNote.js';
+import { TaskPanel } from './TaskPanel.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
 import { TraceView } from './TraceView.js';
@@ -198,6 +199,8 @@ const ROOM_FOR_BOTH = 1500;
 const DESK_SPACE = 468;
 /** The open plan and its margins. */
 const PLAN_SPACE = 376;
+/** The width of the list of work and its margins. */
+const TASKS_SPACE = 396;
 
 export function CanvasShell({ client }: { client: CompanyClient }) {
   const shell = useBoardShell(client, true);
@@ -236,7 +239,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   if (!greeted && headId !== undefined) {
     setGreeted(true);
     const room = prefs.desk ? ROOM_FOR_BOTH : NARROW_WINDOW;
-    if (prefs.panel && window.innerWidth >= room) setConductor({ id: headId });
+    // The list of work tells the same, and leaves the canvas its room.
+    if (prefs.panel && !prefs.tasks && window.innerWidth >= room) setConductor({ id: headId });
   }
   const closePanel = () => {
     setConductor(null);
@@ -262,6 +266,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const [deskRound, setDeskRound] = useState(0);
   const findAsker = useCallback(() => setDeskRound((round) => round + 1), []);
   const wide = useMediaQuery(WIDE);
+  const roomForBoth = useMediaQuery(`(min-width: ${ROOM_FOR_BOTH}px)`);
+  /** The tile looked for from the list of work. */
+  const [finding, setFinding] = useState<{ key: string; round: number }>();
+  const find = useCallback((key: string, under: string) => {
+    // A closed branch has no tile to go to.
+    setPrefs((old) =>
+      old.unfolded.includes(under) ? old : { ...old, unfolded: [...old.unfolded, under] },
+    );
+    setFinding((old) => ({ key, round: (old?.round ?? 0) + 1 }));
+  }, []);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
   const counts = asksForChanges(orchestras);
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
@@ -524,6 +538,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   };
   // One plan at a time; the next shows when this one is answered. An open desk has them all.
   const planned = deskBeside ? undefined : orchestras.find((one) => one.plan !== undefined);
+  /** The desk and a plan wait for the user: they go before the list, which comes back after them. */
+  const tasksFit = onCanvas && wide && available && (conductor === null || roomForBoth);
 
   // The bar at the top shows how large the picture is; the canvas draws it there.
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
@@ -538,6 +554,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   // The plan closed without an answer; it waits under a button.
   const [shut, setShut] = useState('');
   // A new array only when the order can differ: the canvas lays everything out again on one.
+  const tasksBeside =
+    prefs.tasks && tasksFit && !deskBeside && (!planned || planned.plan!.planId === shut);
   const awaited = planned?.plan?.planId === shut ? undefined : planned?.folder;
   const ordered = useMemo(() => leadFirst(ledFirst(groups), awaited), [groups, awaited]);
   const chosenSession =
@@ -571,6 +589,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         icon: 'help',
         count: waits,
         run: () => openDesk(),
+      },
+      {
+        label: 'Danh sách việc',
+        icon: 'list',
+        pressed: tasksBeside,
+        run: () => {
+          // Opened, it takes the place of what stands there.
+          if (!tasksBeside && !roomForBoth) setConductor(null);
+          setPrefs((old) => ({ ...old, tasks: !tasksBeside, desk: tasksBeside && old.desk }));
+        },
       },
     ],
     [
@@ -818,8 +846,11 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                     ? DESK_SPACE
                                     : planned && planned.plan!.planId !== shut
                                       ? PLAN_SPACE
-                                      : undefined
+                                      : tasksBeside
+                                        ? TASKS_SPACE
+                                        : undefined
                                 }
+                                finding={finding}
                                 asked={mayAct ? asked : undefined}
                                 answering={
                                   deskBeside && deskShown !== undefined
@@ -842,6 +873,13 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             </ClientContext>
                           </div>
                           {deskBeside && deskPage}
+                          {tasksBeside && (
+                            <TaskPanel
+                              orchestras={orchestras}
+                              onFind={find}
+                              onClose={() => setPrefs((old) => ({ ...old, tasks: false }))}
+                            />
+                          )}
                           {spokenTo !== undefined && <CanvasTools groups={tools} />}
                           {available && !conductorClient.getState().readOnly && (
                             <>

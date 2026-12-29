@@ -184,7 +184,9 @@ impl Service {
     /// Takes back what is no longer wanted, takes reports up and starts what is due, until nothing
     /// more follows. `true` when anything did.
     pub(super) fn settle(self: &Arc<Self>, state: &mut State) -> bool {
-        let mut any = mark_elsewhere(state) | refuse_unplaced(state);
+        let mut any = mark_elsewhere(state)
+            | refuse_unplaced(state)
+            | crate::conductor::share_steps(&mut state.conductors);
         while self.step_down(state) || self.step_up(state) {
             any = true;
             mark_elsewhere(state);

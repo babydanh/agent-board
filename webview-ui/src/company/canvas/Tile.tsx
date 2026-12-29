@@ -17,6 +17,7 @@ import {
 import { flushSync } from 'react-dom';
 
 import type {
+  JobState,
   Orchestra,
   OrchestraEngine,
   OrchestraJob,
@@ -33,12 +34,15 @@ import { sameValue } from './canvasSame.js';
 import type { ChildAction } from './ChildCard.js';
 import { reasonOf, stateWords } from './jobWords.js';
 import { pushAsk } from './needs.js';
+import { Place } from './Place.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
 import { removingOf, UNDO_MS } from './removing.js';
 import { Parts, Rich } from './Rich.js';
 import { partsOf } from './richLines.js';
 import { atRest, isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
+import { StateIcon } from './StateIcon.js';
+import { clock, countDone, type Given, inOrder, machineOf, markOf, wordsOf } from './tasks.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
 import { TraceOutput } from './TraceOutput.js';
@@ -46,6 +50,9 @@ import { commandOf, readResult } from './traceRows.js';
 
 /** The newest lines a tile draws; the whole of it is in the panel. */
 const LINES = 60;
+/** The steps of its work a worker shows, and the pieces of work a conductor shows. */
+const STEPS = 4;
+const ROWS = 8;
 
 /** `onPress`: it was let go where it was taken. */
 export type Grab = (
@@ -85,6 +92,10 @@ interface Props {
   onLive: () => void;
   /** An item of the desk that it waits for. */
   asked?: string;
+  /** What the one above gave it. */
+  given?: Given;
+  /** Its work was pressed in the list beside the canvas. */
+  found?: boolean;
   /** That item is open at the desk. */
   answered?: boolean;
   onAnswer?: (id: string) => void;
@@ -333,17 +344,16 @@ function Where({
 }: Pick<Props, 'face' | 'orchestra'> & { job?: OrchestraJob }) {
   const counted = job?.changes;
   const words = [
-    face.waits ?? face.stateLabel,
-    (job ?? orchestra).machine,
+    face.waits,
     job?.branch,
     counted && `${counted.files} tệp`,
     job ? undefined : face.changes,
     // How full its memory is.
     !job && orchestra.context ? `${Math.round(orchestra.context / 1000)}k token` : undefined,
-  ];
+  ].filter(Boolean);
   return (
     <small>
-      <span>{words.filter(Boolean).join(' · ')}</span>
+      {words.length > 0 && <span>{words.join(' · ')}</span>}
       {counted && (
         <>
           <i data-tone="add">+{counted.added}</i> <i data-tone="del">−{counted.removed}</i>
@@ -419,8 +429,89 @@ function LeaveBar({ since }: { since: number }) {
   );
 }
 
+/** A list of work or of its steps, a sign before each. */
+function List({
+  rows,
+  wide,
+}: {
+  rows: readonly { text: string; state: JobState }[];
+  wide?: boolean;
+}) {
+  return (
+    <ul className="cv-tile-list" data-wide={wide}>
+      {rows.map(({ text, state }, at) => (
+        <li key={at} data-state={state} title={text}>
+          <StateIcon state={state} label={wordsOf(state)} />
+          <span>{text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The steps around the one under way: what was just over, then what comes. */
+function near<T extends { state: JobState }>(steps: readonly T[]): T[] {
+  const at = steps.findIndex((step) => step.state !== 'done');
+  const from = at < 0 ? steps.length : at - 1;
+  const first = Math.max(0, Math.min(from, steps.length - STEPS));
+  return steps.slice(first, first + STEPS);
+}
+
+/** What a worker is on and how far; at rest, what it did last and what comes. */
+function Work({ given: { now, next, last } }: { given: Given }) {
+  if (now)
+    return (
+      <div className="cv-tile-what">
+        <span title={now.task ?? now.title}>
+          <b>{now.title}</b>
+        </span>
+        {now.steps && <List rows={near(now.steps)} />}
+      </div>
+    );
+  const ended = last?.endedAt === undefined ? '' : ` · ${clock(last.endedAt)}`;
+  return (
+    <div className="cv-tile-what">
+      {last && (
+        <span title={last.title}>
+          <b>{last.state === 'done' ? 'Vừa xong' : wordsOf(last.state)}:</b> {last.title}
+          {ended}
+        </span>
+      )}
+      {next && (
+        <span title={next.title}>
+          <b>Sắp làm:</b> {next.title}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** What it is and what it was last asked, under its bar. */
-function What({ face, orchestra, role }: Pick<Props, 'face' | 'orchestra'> & { role: Role }) {
+function What({
+  face,
+  orchestra,
+  role,
+  given,
+}: Pick<Props, 'face' | 'orchestra' | 'given'> & { role: Role }) {
+  if (given && role === 'worker') return <Work given={given} />;
+  const { jobs } = orchestra;
+  if (role !== 'worker' && jobs.length > 0)
+    return (
+      <div className="cv-tile-what">
+        <span>
+          <b>
+            {countDone(jobs)}/{jobs.length} việc
+          </b>
+          {jobs.length > ROWS && ` · còn ${jobs.length - ROWS} việc trong danh sách`}
+        </span>
+        <List
+          wide
+          rows={inOrder(jobs)
+            .slice(0, ROWS)
+            .map(({ title, state }) => ({ text: title, state }))}
+        />
+      </div>
+    );
   const asked = lastAsked(orchestra);
   return (
     <p className="cv-tile-what">
@@ -437,10 +528,17 @@ function What({ face, orchestra, role }: Pick<Props, 'face' | 'orchestra'> & { r
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
   const { folded, framed, onFold, live, onLive, scale, onWide } = props;
-  const { asked, answered, onAnswer } = props;
+  const { asked, answered, onAnswer, given, found } = props;
   const wide = scale !== undefined;
   const { job } = face;
   const role = roleOf(face, orchestra);
+  const mark = markOf(orchestra, given, job);
+  const rests = !job && atRest(orchestra);
+  const machine = job
+    ? job.machine
+    : role === 'worker'
+      ? machineOf(given?.now, orchestra)
+      : orchestra.machine;
   const root = useRef<HTMLElement>(null);
   const [trouble, setTrouble] = useState('');
   const act = async (action: ChildAction) => setTrouble(await onAct(action));
@@ -519,7 +617,9 @@ export const Tile = memo(function Tile(props: Props) {
       data-folded={folded}
       data-project={!framed && !job && !face.head}
       data-wide={wide}
-      data-rest={!job && atRest(orchestra)}
+      data-rest={rests}
+      data-state={mark.state}
+      data-found={found}
       data-leaving={leaving}
     >
       <header
@@ -535,6 +635,13 @@ export const Tile = memo(function Tile(props: Props) {
           <>
             <b title={job?.task}>{face.name}</b>
           </>
+        )}
+        <span className="cv-tile-mark">
+          <StateIcon state={mark.state} />
+          {mark.words}
+        </span>
+        {((job ? job.state === 'run' : role === 'worker' && atWork) || machine !== undefined) && (
+          <Place machine={machine} />
         )}
         <Where face={face} orchestra={orchestra} job={job} />
         <span className="cv-tile-tools">
@@ -560,7 +667,7 @@ export const Tile = memo(function Tile(props: Props) {
               aria-label={`Gỡ ${face.name}`}
               onClick={() => swap(leave.start, '.cv-tile-undo')}
             >
-              <Icon name="trash" />
+              {rests ? 'Gỡ' : <Icon name="trash" />}
             </button>
           )}
           {face.branch !== undefined && (
@@ -579,7 +686,7 @@ export const Tile = memo(function Tile(props: Props) {
                 void screen.ask();
               }}
             >
-              {inCmd ? 'Đóng cmd' : 'Mở cmd'}
+              {inCmd ? 'Đóng cmd' : orchestra.asleep ? 'Gọi dậy' : 'Mở cmd'}
             </button>
           )}
           {!readOnly && again && (
@@ -632,7 +739,14 @@ export const Tile = memo(function Tile(props: Props) {
       {leaving && <LeaveBar since={leave.since ?? 0} />}
       {!folded && (
         <>
-          {!job && <What face={face} orchestra={orchestra} role={role} />}
+          {job && (
+            <div className="cv-tile-what">
+              <span title={job.task ?? job.title}>
+                <b>{job.title}</b>
+              </span>
+            </div>
+          )}
+          {!job && <What {...{ face, orchestra, role, given }} />}
           <div className="cv-tile-body">
             {screen.seen ? (
               <TileCmd id={orchestra.id} name={face.name} />
