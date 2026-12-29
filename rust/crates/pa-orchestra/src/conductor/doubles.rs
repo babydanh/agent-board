@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::Conductor;
+use super::assign::LOST_BEFORE;
 use crate::job::{self, Entry};
 use crate::plan;
 use crate::wire::{JobState, Plan};
@@ -31,6 +32,12 @@ pub(super) struct Doubles {
     /// Parts that were dropped or left, each with the one that stands for it now; oldest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     stood_in: Vec<(String, String)>,
+    /// The parts of the last plan with those they take the place of, once it runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) instead: Vec<(String, Vec<String>)>,
+    /// Parts of an earlier plan that a later one waits for, as the one whose place it took did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tied: Vec<String>,
     /// The parts of the last plan that are open already, until the conductor is told so.
     #[serde(skip)]
     twice: Vec<Twice>,
@@ -183,7 +190,9 @@ impl Conductor {
     #[must_use]
     pub fn waits_now(&self, jobs: &[String], waits: &[String]) -> Vec<String> {
         let stands = |id: &String| self.stands_for(id).unwrap_or_else(|| id.clone());
-        let moved = |id: &&String| self.doubles.stood_in.iter().any(|(_, to)| to == *id);
+        let moved = |id: &&String| {
+            self.doubles.tied.contains(id) || self.doubles.stood_in.iter().any(|(_, to)| to == *id)
+        };
         let own = self.jobs.iter().filter(|job| jobs.contains(&job.wire.id));
         let after = own.flat_map(|job| &job.wire.after).filter(moved);
         let mut now: Vec<String> = Vec::new();
@@ -237,8 +246,7 @@ impl Conductor {
                 self.doubles.pairs.retain(|one| *one != pair);
                 continue;
             };
-            // Neither a plan nobody pressed nor two that run side by side change anything.
-            if self.waits_for_press(new) || !(double.over() || first.over()) {
+            if !(double.over() || first.over()) {
                 continue;
             }
             let (dropped, gone) = (lost(double), lost(first));
@@ -258,7 +266,8 @@ impl Conductor {
     /// waited for it waits for the new part. A worker that has it is told by the service.
     pub(super) fn take_places(&mut self) {
         let mut gone: Vec<String> = Vec::new();
-        for (new, mut old) in std::mem::take(&mut self.instead) {
+        let mut turns: Vec<(String, String)> = Vec::new();
+        for (new, mut old) in std::mem::take(&mut self.doubles.instead) {
             old.retain(|id| {
                 let leaves = |job: &Entry| job.wire.state == JobState::Wait || lost(job);
                 *id != new && self.entry(id).is_some_and(leaves)
@@ -273,8 +282,12 @@ impl Conductor {
             old.extend(idle.map(|(_, open)| open.clone()));
             for one in &old {
                 self.relink(one, &new);
+                turns.push((one.clone(), new.clone()));
             }
             gone.extend(old);
+        }
+        for (old, new) in turns {
+            self.takes_turn(&old, &new);
         }
         if !gone.is_empty() {
             self.keep_jobs(|job| !gone.contains(&job.wire.id));
@@ -282,15 +295,88 @@ impl Conductor {
         }
     }
 
+    /// `new` waits for what `old` still waited for, unless that waits for `new` itself.
+    fn takes_turn(&mut self, old: &str, new: &str) {
+        let before = self.entry(old).map(|job| job.wire.after.clone());
+        for id in before.unwrap_or_default() {
+            let open = self.entry(&id).is_some_and(|job| !job.over());
+            if !open || id == new || self.comes_after(&id, new) {
+                continue;
+            }
+            let job = self.jobs.iter_mut().find(|job| job.wire.id == new);
+            if let Some(job) = job.filter(|job| !job.wire.after.contains(&id)) {
+                job.wire.after.push(id.clone());
+                self.tie(id);
+            }
+        }
+    }
+
+    fn tie(&mut self, id: String) {
+        let listed: Vec<String> = self.jobs.iter().map(|job| job.wire.id.clone()).collect();
+        self.doubles.tied.retain(|one| listed.contains(one));
+        self.doubles.tied.push(id);
+    }
+
+    /// Whether `job` waits for `first`, through however many others.
+    fn comes_after(&self, job: &str, first: &str) -> bool {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut next = vec![job];
+        while let Some(id) = next.pop() {
+            if id == first {
+                return true;
+            }
+            if !seen.contains(&id) {
+                seen.push(id);
+                let after = self.entry(id).into_iter().flat_map(|one| &one.wire.after);
+                next.extend(after.map(String::as_str));
+            }
+        }
+        false
+    }
+
+    /// The parts of earlier plans that wait for one of `going`, parts of the plan nobody pressed:
+    /// each with the title of that one.
+    pub(super) fn followers(&self, going: &[String]) -> Vec<(String, String)> {
+        let waits =
+            |job: &&Entry| job.wire.state == JobState::Wait && !self.waits_for_press(&job.wire.id);
+        let theirs = self.jobs.iter().filter(waits).filter_map(|job| {
+            let before = job.wire.after.iter().find(|id| going.contains(id))?;
+            Some((job.wire.id.clone(), self.entry(before)?.wire.title.clone()))
+        });
+        theirs.collect()
+    }
+
+    /// The plan `followers` waited for is gone: each follows the part of that title among `new`, or
+    /// is lost, as what stood before it is.
+    pub(super) fn follow_on(&mut self, followers: Vec<(String, String)>, new: &[String], now: i64) {
+        for (id, title) in followers {
+            let same = |one: &&String| {
+                let entry = self.entry(one);
+                entry.is_some_and(|job| plain(&job.wire.title) == plain(&title))
+            };
+            let next = new.iter().find(same).cloned();
+            if let Some(next) = &next {
+                self.tie(next.clone());
+            }
+            let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == id) else {
+                continue;
+            };
+            match next {
+                Some(next) => job.wire.after.push(next),
+                None => {
+                    job.end(JobState::Stopped, now);
+                    let words = format!("Phần \"{}\": {LOST_BEFORE}.", job.wire.title);
+                    self.news.add(words, now);
+                }
+            }
+        }
+    }
+
     /// No machine can read work done here: what now follows a part of this computer, and was to
     /// start elsewhere, comes home to its worker.
     pub(super) fn come_home(&mut self) {
-        let mut at_home: Vec<String> = self
-            .doubles
-            .stood_in
-            .iter()
-            .map(|(_, to)| to.clone())
-            .collect();
+        let moved = self.doubles.stood_in.iter().map(|(_, to)| to);
+        let mut at_home: Vec<String> = moved.chain(&self.doubles.tied).cloned().collect();
         while let Some(id) = at_home.pop() {
             let here = |job: &Entry| job.wire.machine.is_none() && job.wire.to.is_some();
             if !self.entry(&id).is_some_and(here) {
@@ -397,17 +483,19 @@ mod tests {
     /// Prints a plan of `Quét` and `Báo`, which follows it; answers what it is told at the end of
     /// the turn.
     fn prints(c: &mut Conductor, now: i64) -> String {
+        prints_of(c, &[("Quét", &[]), ("Báo", &["Quét"])], now)
+    }
+
+    /// The same for a plan of these titles, each with those it comes after.
+    fn prints_of(c: &mut Conductor, parts: &[(&str, &[&str])], now: i64) -> String {
         if c.process.is_none() {
             c.send("Làm", None, now).unwrap();
         }
-        let part = |id: &str, title: &str, after: &Value| {
-            json!({ "id": id, "title": title, "after": after, "to": "App", "task": title,
+        let part = |(title, after): &(&str, &[&str])| {
+            json!({ "id": title, "title": title, "after": after, "to": "App", "task": title,
                 "done": "chạy được", "check": "không" })
         };
-        let plan = json!([
-            part("1", "Quét", &json!([])),
-            part("2", "Báo", &json!(["1"]))
-        ]);
+        let plan = Value::from(parts.iter().map(part).collect::<Vec<_>>());
         let text = format!("```plan\n{plan}\n```");
         let said = json!({ "type": "assistant", "parent_tool_use_id": null,
             "message": { "content": [{ "type": "text", "text": text }] } });
@@ -602,5 +690,83 @@ mod tests {
                 Some(vec![if moved { new } else { "j900".to_owned() }])
             );
         }
+    }
+
+    /// TC-REUSE-07: told to stop the first one, the project does so before the press.
+    #[test]
+    fn the_first_dropped_before_the_press_leaves_what_followed_to_the_second() {
+        let fresh = || {
+            let mut c = project(&at_home());
+            prints(&mut c, 2);
+            let plan = c.view().plan.unwrap();
+            c.drop_own("j900", 3).unwrap();
+            (c, plan)
+        };
+        let (mut c, plan) = fresh();
+        assert!(!c.give_up_after(4), "nothing is lost");
+        let new = &plan.parts[0].job_id;
+        assert_eq!(job(&c, "j901").unwrap().after, from_ref(new));
+        assert_eq!(due(&c), [""; 0], "not before the press");
+        assert_eq!(press(&mut c, "", 5)[0], *new);
+        assert_eq!(due(&c), from_ref(new));
+
+        // The user wants no plan: what followed is lost, and does not start by itself.
+        let (mut c, plan) = fresh();
+        c.drop_plan(&plan.plan_id, 4).unwrap();
+        assert!(c.give_up_after(5));
+        assert_eq!(job(&c, "j901").unwrap().state, JobState::Stopped);
+        let (mut c, plan) = fresh();
+        c.drop_part(&plan.plan_id, &plan.parts[0].job_id, 4)
+            .unwrap();
+        assert_eq!(job(&c, "j901").unwrap().state, JobState::Stopped);
+
+        // Another plan: it follows the same part there, or is lost with it.
+        let (mut c, _) = fresh();
+        prints(&mut c, 4);
+        let new = c.view().plan.unwrap().parts[0].job_id.clone();
+        assert_eq!(job(&c, "j901").unwrap().after, [new]);
+        let (mut c, _) = fresh();
+        prints_of(&mut c, &[("Khác", &[])], 4);
+        assert_eq!(job(&c, "j901").unwrap().state, JobState::Stopped);
+    }
+
+    /// TC-REUSE-07: the one that takes a place waits for what the other one waited for.
+    #[test]
+    fn a_part_that_takes_a_place_keeps_its_turn() {
+        let mut c = project(&at_home());
+        prints_of(&mut c, &[("Gộp", &[]), ("Báo", &["Gộp"])], 2);
+        let [new, _] = press(&mut c, "", 3);
+        assert_eq!(job(&c, "j901"), None);
+        assert_eq!(job(&c, &new).unwrap().after, ["j900"]);
+        assert_eq!(due(&c), [""; 0]);
+        // Both given again, and the other way round: no two wait for each other.
+        let mut c = project(&not_started());
+        prints_of(&mut c, &[("Gộp", &[]), ("Quét", &["Gộp"])], 2);
+        let [new, _] = press(&mut c, "", 3);
+        assert_eq!(due(&c), [new]);
+    }
+
+    /// TC-REUSE-07: by its id one is dropped, not every part of its title.
+    #[test]
+    fn dropping_the_first_leaves_the_second_in_the_plan() {
+        let mut ran = not_started();
+        ran["startedAt"] = json!(1);
+        let mut c = project(&ran);
+        prints(&mut c, 2);
+        c.drop_own("j900", 3).unwrap();
+        assert_eq!(c.view().plan.unwrap().parts.len(), 2);
+    }
+
+    /// TC-REUSE-07: closed and opened again before the press.
+    #[test]
+    fn a_place_is_taken_after_a_restart_too() {
+        let mut c = project(&not_started());
+        prints(&mut c, 2);
+        let saved = serde_json::to_string(&c.saved()).unwrap();
+        let mut c = Conductor::restore(serde_json::from_str(&saved).unwrap());
+        c.set_parent("o0");
+        let [new, _] = press(&mut c, "", 3);
+        assert_eq!(job(&c, "j900"), None);
+        assert_eq!(due(&c), [new]);
     }
 }

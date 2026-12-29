@@ -21,7 +21,7 @@ const REPORT_LINES: usize = 3;
 /// Bytes of a report the conductor above is told.
 const REPORT_BYTES: usize = 16 * 1024;
 const STOPPED: &str = "Bị dừng trước khi báo";
-const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
+pub(super) const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
 const ADDED: &str = "(App) Thêm vào việc đang làm, báo chung một lần khi xong cả hai:";
 const LEFT_OUT: &str =
     "Người dùng đã dừng phần việc sau: đừng làm tiếp phần đó, các phần khác làm như cũ.";
@@ -853,8 +853,9 @@ impl Conductor {
 
     /// Sends back, at the end of a turn, what lacks a fixed field: a plan, or once a report.
     pub(super) fn ask_for_missing(&mut self) -> Vec<Effect> {
-        let twice = self.twice_words();
-        let words = self.send_back.take().or(twice).or_else(|| {
+        // Said to be told only when it is: else the next plan would pass for one that is meant.
+        let words = self.send_back.take().or_else(|| self.twice_words());
+        let words = words.or_else(|| {
             if !self.is_free() {
                 return None;
             }

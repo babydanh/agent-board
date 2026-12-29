@@ -1385,8 +1385,7 @@ impl Routes {
         let orchestra = self.context.service.orchestra(id);
         let found = orchestra.and_then(|o| o.jobs.into_iter().find(|j| j.id == job));
         match found {
-            // Dropped before it began: nothing of it is there to go on with.
-            Some(job) if left && job.started_at.is_none() => Wanted::Replaced,
+            Some(_) if left => Wanted::Handed,
             Some(job) if job.machine.is_some() => match job.state {
                 JobState::Done => Wanted::Forget,
                 JobState::Stopped | JobState::Failed => Wanted::Stop,

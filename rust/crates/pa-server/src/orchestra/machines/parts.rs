@@ -238,6 +238,8 @@ pub(super) enum Wanted {
     LostAtHome,
     /// Given twice: it does not start while the other one is open.
     Hold,
+    /// Over, but another part stands for it: what followed it waits for that one.
+    Handed,
     /// It left for another part, which what followed it now waits for.
     Replaced,
     /// Nothing is known of its job: it is left alone, never closed on a guess.
@@ -466,6 +468,12 @@ impl Parts {
         self.save();
     }
 
+    fn has(&self, orchestra: &str, job: &str) -> bool {
+        let all = lock(&self.all);
+        let mut theirs = all.iter().filter(|part| part.orchestra == orchestra);
+        theirs.any(|part| part.job_ids.iter().any(|one| one == job))
+    }
+
     /// Asks anew what each part that has not started waits for: its earlier ones may have left for
     /// others.
     pub(super) fn wait_anew(&self, now: &WaitsNow) {
@@ -619,7 +627,7 @@ impl Parts {
             let held = |job: &String| match wanted(&part.orchestra, job) {
                 Wanted::Forget | Wanted::DoneAtHome | Wanted::AtHome | Wanted::LostAtHome => false,
                 Wanted::Unknown | Wanted::Replaced => part.stage != Stage::Over,
-                Wanted::Go | Wanted::Hold | Wanted::Stop => true,
+                Wanted::Go | Wanted::Hold | Wanted::Stop | Wanted::Handed => true,
             };
             part.stage == Stage::Running
                 || !part.left_behind.is_empty()
@@ -944,7 +952,13 @@ async fn step(
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(BEFORE_AT_HOME)));
         }
-        if before.contains(&Wanted::AtHome) || before.contains(&Wanted::Replaced) {
+        let moved =
+            |wish: &Wanted| matches!(wish, Wanted::AtHome | Wanted::Replaced | Wanted::Handed);
+        // One that is open has a record, but for the moment between a press and its parts.
+        let unseen = |(job, wish): (&String, &Wanted)| {
+            matches!(wish, Wanted::Go | Wanted::Hold) && !parts.has(&part.orchestra, job)
+        };
+        if before.iter().any(moved) || part.waits.iter().zip(&before).any(unseen) {
             return Some(part.update(JobState::Wait, Some(ITS_TURN)));
         }
     }

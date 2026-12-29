@@ -158,7 +158,7 @@ impl Conductor {
         while let Some(id) = next.pop() {
             let after = self.jobs.iter().filter(|one| one.wire.id == id);
             let after = after.flat_map(|one| &one.wire.after);
-            let instead = self.instead.iter().filter(|(new, _)| *new == id);
+            let instead = self.doubles.instead.iter().filter(|(new, _)| *new == id);
             for before in after.chain(instead.flat_map(|(_, old)| old)) {
                 if !found.contains(before) {
                     found.push(before.clone());

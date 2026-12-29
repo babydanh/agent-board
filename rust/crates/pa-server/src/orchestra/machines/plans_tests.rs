@@ -2045,3 +2045,83 @@ async fn a_part_that_left_for_another_holds_nothing_up_on_a_machine() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// TC-REUSE-07: the first one goes wrong on its machine: what followed it waits for the second one,
+/// in that very look too.
+#[tokio::test]
+async fn what_followed_a_lost_first_part_waits_for_the_second() {
+    let (root, _origin, orchestra) = project();
+    let mut first = there("j4", "run", &[]);
+    first["startedAt"] = json!(1);
+    let jobs = json!([
+        first,
+        there("j5", "wait", &[]),
+        there("j6", "wait", &["j4"])
+    ]);
+    let doubles = json!({ "doubles": { "pairs": [["j5", "j4"]] } });
+    let service = with_jobs(&root, &orchestra.folder, jobs, doubles).await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(vec!["orch-o1-j4".to_owned()]))];
+    switch_on(&root, &["danh3"]);
+    let parts = Parts::new(root.join("remote.json"));
+    let mut running = sent(&orchestra.folder, "j4", "danh3");
+    running.stage = Stage::Running;
+    parts.add(vec![
+        running,
+        waiting(&orchestra.folder, "j6", &["j4"]),
+        waiting(&orchestra.folder, "j5", &[]),
+    ]);
+    let routes = routes_over(&root, &service, &fake, parts);
+    *held(&fake.left) = true;
+    routes.follow().await;
+    *held(&fake.left) = false;
+    assert_eq!(state_of(&service, "j4"), "failed");
+    assert_eq!(state_of(&service, "j6"), "wait");
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), ["orch-o1-j5"]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// TC-REUSE-07: a dropped second one can be gone on with, and what waits for a part whose record is
+/// not there yet does not start before it.
+#[tokio::test]
+async fn a_dropped_second_part_goes_on_and_one_without_a_record_is_waited_for() {
+    let (root, _origin, orchestra) = project();
+    let mut first = there("j4", "run", &[]);
+    first["startedAt"] = json!(1);
+    let jobs = json!([
+        first,
+        there("j5", "wait", &[]),
+        there("j7", "wait", &[]),
+        there("j8", "wait", &["j7"])
+    ]);
+    let doubles = json!({ "doubles": { "pairs": [["j5", "j4"]] } });
+    let service = with_jobs(&root, &orchestra.folder, jobs, doubles).await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(vec!["orch-o1-j4".to_owned()]))];
+    switch_on(&root, &["danh3"]);
+    let parts = Parts::new(root.join("remote.json"));
+    let mut running = sent(&orchestra.folder, "j4", "danh3");
+    running.stage = Stage::Running;
+    parts.add(vec![
+        running,
+        waiting(&orchestra.folder, "j5", &[]),
+        waiting(&orchestra.folder, "j8", &["j7"]),
+    ]);
+    let routes = routes_over(&root, &service, &fake, parts);
+    service.drop_own("o1", "j5").unwrap();
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), [""; 0]);
+    let again = pa_orchestra::wire::Command::ContinueJob {
+        id: "o1".to_owned(),
+        job_id: "j5".to_owned(),
+        home: Some(false),
+    };
+    service.run(again).await.unwrap();
+    routes.follow().await;
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), ["orch-o1-j5-r"]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

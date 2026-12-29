@@ -45,7 +45,7 @@ impl Conductor {
         if job.wire.state == JobState::Wait {
             job.end(JobState::Stopped, now);
             let title = job.wire.title.clone();
-            self.consent.revoke(&title);
+            self.consent.revoke(id, &title);
             self.places.forget(&title);
             return Ok(self.tell_dropped(&title));
         }
@@ -105,7 +105,7 @@ impl Conductor {
             job.wire.consent = None;
             job.end(JobState::Stopped, now);
         }
-        self.consent.revoke(&title);
+        self.consent.revoke(&id, &title);
         self.places.forget(&title);
         self.changed();
         Ok(Vec::new())

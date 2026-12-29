@@ -397,8 +397,6 @@ pub struct Conductor {
     sent_back: u8,
     /// Parts given a second time while the first one is open.
     doubles: Box<doubles::Doubles>,
-    /// The parts of its last plan with those they take the place of, once it runs.
-    instead: Vec<(String, Vec<String>)>,
     /// What is seen of the work under way.
     watch: watch::Watch,
     /// When the last answer ended.
@@ -937,7 +935,6 @@ impl Conductor {
             known: saved.known,
             held: saved.held,
             send_back: None,
-            instead: Vec::new(),
             doubles: saved.doubles,
             sent_back: 0,
             watch: watch::Watch::default(),
@@ -2128,7 +2125,7 @@ impl Conductor {
             self.changed();
         }
         if !planned.is_empty() {
-            self.on_plan(&planned, plan::goal(text));
+            self.on_plan(&planned, plan::goal(text), now);
         } else if plan::has_block(text) && self.sent_back < fields::MAX_SENT_BACK {
             self.sent_back += 1;
             self.send_back = Some(UNREADABLE.to_owned());
@@ -2145,7 +2142,7 @@ impl Conductor {
     }
 
     /// A new plan replaces what is left of the one before.
-    fn on_plan(&mut self, planned: &[plan::Entry], goal: String) {
+    fn on_plan(&mut self, planned: &[plan::Entry], goal: String, now: i64) {
         // One that gives to workers says when each part is done and how that is proven.
         if self.role.is_none()
             && self.parent.is_some()
@@ -2157,6 +2154,10 @@ impl Conductor {
             return;
         }
         self.sent_back = 0;
+        let unpressed = self.consent.pending().map(|plan| plan.parts.as_slice());
+        let going = unpressed.unwrap_or_default().iter();
+        let going: Vec<String> = going.map(|part| part.job_id.clone()).collect();
+        let followers = self.followers(&going);
         self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
         let twice = self.planned_twice(planned);
         let instead: Vec<Vec<String>> = planned.iter().map(|p| self.stood_in_for(p)).collect();
@@ -2183,8 +2184,9 @@ impl Conductor {
             .filter(|(_, open, _)| !instead.iter().flatten().any(|old| old == open))
             .collect();
         self.keep_twice(named.into_iter());
-        self.instead = jobs.iter().cloned().zip(instead).collect();
+        self.doubles.instead = jobs.iter().cloned().zip(instead).collect();
         self.offer_plan(planned, &jobs, goal);
+        self.follow_on(followers, &jobs, now);
         self.drop_old_jobs();
         self.changed();
     }

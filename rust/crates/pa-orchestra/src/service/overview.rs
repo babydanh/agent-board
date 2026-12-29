@@ -115,15 +115,14 @@ fn holding(copies: Vec<(String, Worktree, PathBuf)>) -> Vec<String> {
     held.map(|(id, _, _)| id).collect()
 }
 
-/// The workers of project `id`, for its new session; nothing for any other.
+/// The workers of project `id`, for its new session; nothing for any other. Asked for under the
+/// lock, so git is not run: what is not merged is said by `read_work`.
 pub(super) fn crew_told(state: &State, id: &str) -> String {
     let crew = below(state, id);
     if !crew.iter().any(|one| one.is_worker()) {
         return String::new();
     }
-    let held = holding(copies(state, id));
-    let line = |one: &&Conductor| worker_line(one, held.iter().any(|id| id == one.id()));
-    let lines: Vec<String> = crew.iter().map(line).collect();
+    let lines: Vec<String> = crew.iter().map(|one| worker_line(one, false)).collect();
     format!("\n\n# {}\n{}", crate::prompt::CREW, lines.join("\n"))
 }
 
