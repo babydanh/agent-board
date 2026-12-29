@@ -1251,6 +1251,10 @@
   flex-basis: 100%;
   font-size: 32px;
 }
+.board-canvas[data-tiny='true'] .cv-idle {
+  font-size: 32px;
+  line-height: 1;
+}
 .board-canvas[data-tiny='true'] .cv-tile-role {
   padding: 2px 12px;
   font-size: 32px;

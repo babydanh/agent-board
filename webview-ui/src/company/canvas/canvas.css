@@ -451,7 +451,7 @@
 }
 
 /* All workers of a lead with nothing to do */
-.cv-rest {
+.cv-idle {
   position: absolute;
   display: flex;
   align-items: center;
@@ -465,7 +465,7 @@
   font-size: 14px;
   font-weight: 600;
 }
-.cv-rest:hover {
+.cv-idle:hover {
   background: var(--color-hover);
   color: var(--color-text);
 }
@@ -848,6 +848,10 @@
   .cv-next span,
   .cv-top .company-icon-btn svg + span {
     display: none;
+  }
+  .cv-top[data-canvas='true'] {
+    gap: 3px;
+    padding: 0 6px 0 16px;
   }
   .cv-tidy,
   .cv-new {

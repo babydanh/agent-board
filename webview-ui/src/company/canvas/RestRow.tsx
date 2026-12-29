@@ -19,7 +19,7 @@ export function RestRow({
   return (
     <button
       type="button"
-      className="cv-rest"
+      className="cv-idle"
       aria-expanded={open}
       title={`${open ? 'Gập' : 'Hiện'} thợ rảnh của ${lead}`}
       style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
