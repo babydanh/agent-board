@@ -197,7 +197,7 @@ describe('TC-DESK-15 the field to ask back', () => {
     const { desk } = open([item('a')]);
     const draft = { ...EMPTY_DRAFT, back: 'Đỏ nào?' };
     const html = renderToStaticMarkup(
-      createElement(DeskItem, { desk, entry: item('a'), draft, now: 0 }),
+      createElement(DeskItem, { desk, entry: item('a'), draft, now: 0, look: { hue: 1 } }),
     );
     expect(html).toContain('name="back"');
     expect(html).not.toMatch(/autofocus/i);

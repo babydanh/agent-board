@@ -83,6 +83,11 @@ interface Props {
   /** It is the one typed in last: only that one may show its Claude Code itself. */
   live: boolean;
   onLive: () => void;
+  /** An item of the desk that it waits for. */
+  asked?: string;
+  /** That item is open at the desk. */
+  answered?: boolean;
+  onAnswer?: (id: string) => void;
   onOpen: (face: CanvasFace) => void;
   onHalt: () => void;
   /** Opens or closes the branch below a project. */
@@ -355,6 +360,7 @@ function sameTile(a: Props, b: Props): boolean {
     onWide: null,
     onLive: null,
     onOpen: null,
+    onAnswer: null,
     onHalt: null,
     onToggle: null,
     onAct: null,
@@ -431,6 +437,7 @@ function What({ face, orchestra, role }: Pick<Props, 'face' | 'orchestra'> & { r
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
   const { folded, framed, onFold, live, onLive, scale, onWide } = props;
+  const { asked, answered, onAnswer } = props;
   const wide = scale !== undefined;
   const { job } = face;
   const role = roleOf(face, orchestra);
@@ -506,7 +513,8 @@ export const Tile = memo(function Tile(props: Props) {
       aria-label={[face.name, face.stateLabel].join(', ')}
       data-mood={face.mood}
       data-head={face.head}
-      data-asks={job?.consent !== undefined || face.mood === 'waiting'}
+      data-asks={job?.consent !== undefined || face.mood === 'waiting' || asked !== undefined}
+      data-answered={answered}
       data-selected={face.selected}
       data-folded={folded}
       data-project={!framed && !job && !face.head}
@@ -679,6 +687,18 @@ export const Tile = memo(function Tile(props: Props) {
             <p className="cv-tile-trouble" role="alert">
               {said}
             </p>
+          )}
+          {!readOnly && asked !== undefined && onAnswer && (
+            <button
+              type="button"
+              className="cv-tile-answer"
+              aria-pressed={answered === true}
+              onClick={() => onAnswer(asked)}
+            >
+              <Icon name="help" />
+              {answered ? 'Đang mở ở bên phải' : 'Chờ bạn chọn'}
+              {!answered && <b>Trả lời</b>}
+            </button>
           )}
           {!readOnly && (!screen.seen || orchestra.ask) && (
             <Foot orchestra={orchestra} job={job} name={face.name} />

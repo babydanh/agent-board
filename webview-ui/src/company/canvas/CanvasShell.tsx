@@ -49,7 +49,7 @@ import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
 import { findShortcutId } from '../shortcuts.js';
 import { isTypingTarget } from '../sidebarPrefs.js';
 import { useMediaQuery } from '../useMediaQuery.js';
-import { BoardCanvas, NARROW_WINDOW } from './BoardCanvas.js';
+import { type Asked, BoardCanvas, NARROW_WINDOW } from './BoardCanvas.js';
 import {
   asksForChanges,
   asksOutOfSight,
@@ -157,7 +157,25 @@ function useDesk(client: OrchestraClient, orchestras: readonly Orchestra[], want
     if (wanted) desk.push(items ?? NOTHING, orchestras);
   }, [desk, items, orchestras, wanted]);
   const waits = useSyncExternalStore(desk.subscribe, desk.getCount);
-  return { desk, loaded: items !== undefined, trouble, waits };
+  const asked = useSyncExternalStore(desk.subscribe, desk.getAsked);
+  const shown = useSyncExternalStore(desk.subscribe, desk.getShown);
+  return { state: { desk, loaded: items !== undefined, trouble }, waits, asked, shown };
+}
+
+/** The cards each item may stand on: the part, whose it is, and the project above it. */
+function askedOn(asked: string, parents: ReadonlyMap<string, string>): Asked[] {
+  const list = JSON.parse(asked) as [id: string, owner: string, jobId: string | null][];
+  return list.map(([id, owner, jobId]) => {
+    const above = parents.get(owner);
+    return {
+      id,
+      keys: [
+        ...(jobId === null ? [] : [conductorFaceId(owner, jobId)]),
+        conductorFaceId(owner),
+        ...(above === undefined ? [] : [conductorFaceId(above)]),
+      ],
+    };
+  });
 }
 
 /** The projects a new session can be started in: the Board's, then the conductors'. */
@@ -174,7 +192,9 @@ function sessionFolders(
 /** Room for the desk beside the canvas. */
 const WIDE = `(min-width: ${NARROW_WINDOW}px)`;
 /** The desk and the conductors' panel, with some canvas left between them. */
-const ROOM_FOR_BOTH = 1400;
+const ROOM_FOR_BOTH = 1500;
+/** The desk on the canvas and its margins; its width is in desk.css. */
+const DESK_SPACE = 468;
 /** The open plan and its margins. */
 const PLAN_SPACE = 376;
 
@@ -199,7 +219,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     boardAreaRef,
     subject,
   } = shell;
-  const [prefs, setPrefs] = useState<CanvasPrefs>(readCanvasPrefs);
+  const [prefs, setPrefs] = useState<CanvasPrefs>(() => {
+    const kept = readCanvasPrefs();
+    // With room for it the desk opens on the canvas; the page of its own is asked for each time.
+    const fits = kept.view === 'desk' && window.innerWidth >= NARROW_WINDOW;
+    return fits ? { ...kept, view: 'canvas', desk: true } : kept;
+  });
   useEffect(() => writeCanvasPrefs(prefs), [prefs]);
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
@@ -220,7 +245,20 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   // A shared link only looks: it has no desk and no trace.
   const mayAct =
     available && conductorClient.getState().ready && !conductorClient.getState().readOnly;
-  const { waits, ...deskState } = useDesk(conductorClient, orchestras, mayAct);
+  const {
+    state: deskState,
+    waits,
+    asked: askedText,
+    shown: deskShown,
+  } = useDesk(conductorClient, orchestras, mayAct);
+  const parentsText = orchestras.map((one) => `${one.id} ${one.parent ?? ''}`).join('\n');
+  const asked = useMemo(() => {
+    const pairs = parentsText.split('\n').map((line) => line.split(' ') as [string, string]);
+    return askedOn(askedText, new Map(pairs.filter(([, above]) => above)));
+  }, [askedText, parentsText]);
+  /** Goes up each time the user asks for the tile of what is open at the desk. */
+  const [deskRound, setDeskRound] = useState(0);
+  const findAsker = useCallback(() => setDeskRound((round) => round + 1), []);
   const wide = useMediaQuery(WIDE);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
   const counts = asksForChanges(orchestras);
@@ -286,7 +324,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const openConductor = useCallback((target: ConductorTarget) => {
     latest.current.closeDrawer();
     setConductor(target);
-    setPrefs((old) => ({ ...old, panel: true, view: withoutDesk(old.view) }));
+    setPrefs((old) => ({
+      ...old,
+      panel: true,
+      view: withoutDesk(old.view),
+      desk: old.desk && window.innerWidth >= ROOM_FOR_BOTH,
+    }));
   }, []);
   const openFace = useCallback(
     (face: CanvasFace) => {
@@ -442,7 +485,24 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     },
     [openConductor],
   );
-  const setView = (view: CanvasPrefs['view']) => setPrefs((old) => ({ ...old, view }));
+  /** On the canvas beside who asks; a narrow window has a page for it. */
+  const openDesk = useCallback(
+    (id?: string) => {
+      if (id !== undefined) deskState.desk.show(id);
+      const room = window.innerWidth;
+      findAsker();
+      if (room >= NARROW_WINDOW && room < ROOM_FOR_BOTH) setConductor(null);
+      setPrefs((old) =>
+        room >= NARROW_WINDOW ? { ...old, desk: true, view: 'canvas' } : { ...old, view: 'desk' },
+      );
+    },
+    [deskState.desk, findAsker],
+  );
+  const setView = (view: CanvasPrefs['view']) => {
+    if (view !== 'desk') setPrefs((old) => ({ ...old, view }));
+    else if (deskBeside) setPrefs((old) => ({ ...old, desk: false }));
+    else openDesk();
+  };
   /** Whose trace is shown; without an id, everybody's. */
   const [traced, setTraced] = useState<string>();
   const tracedOne = orchestras.find((one) => one.id === traced);
@@ -498,7 +558,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         label: 'Bàn trả lời',
         icon: 'help',
         count: waits,
-        run: () => setView('desk'),
+        run: () => openDesk(),
       },
     ],
     [
@@ -532,6 +592,39 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     ],
   ];
 
+  const deskPage = (
+    <DeskPage
+      {...deskState}
+      orchestras={orchestras}
+      beside={deskBeside}
+      onFind={findAsker}
+      onBeside={
+        wide
+          ? () => {
+              if (window.innerWidth < ROOM_FOR_BOTH) setConductor(null);
+              setPrefs((old) => ({
+                ...old,
+                desk: onDesk,
+                view: onDesk ? 'canvas' : 'desk',
+              }));
+            }
+          : undefined
+      }
+      onClose={() =>
+        setPrefs((old) => ({ ...old, desk: false, view: onDesk ? 'canvas' : old.view }))
+      }
+      onElsewhere={
+        elsewhere && onDesk
+          ? () => {
+              setView('canvas');
+              openFace(elsewhere);
+            }
+          : undefined
+      }
+      onReasons={setWhy}
+    />
+  );
+
   return (
     <FaceIdsContext value={faces}>
       {counts && <ChangeTotals client={conductorClient} onTotals={setTotals} />}
@@ -545,6 +638,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               ? {
                   open: conductor !== null,
                   desk: mayAct ? waits : null,
+                  deskOpen: deskBeside,
                   onTrace: () => openTrace(),
                   onToggle: () => (conductor === null ? openConductor('all') : closePanel()),
                   onSettings: () => setDialog('settings'),
@@ -552,37 +646,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               : null
           }
         />
-        {(onDesk || deskBeside) && (
-          <DeskPage
-            {...deskState}
-            orchestras={orchestras}
-            beside={deskBeside}
-            onBeside={
-              wide
-                ? () => {
-                    if (window.innerWidth < ROOM_FOR_BOTH) setConductor(null);
-                    setPrefs((old) => ({
-                      ...old,
-                      desk: onDesk,
-                      view: onDesk ? 'canvas' : 'desk',
-                    }));
-                  }
-                : undefined
-            }
-            onClose={() =>
-              setPrefs((old) => ({ ...old, desk: false, view: onDesk ? 'canvas' : old.view }))
-            }
-            onElsewhere={
-              elsewhere && onDesk
-                ? () => {
-                    setView('canvas');
-                    openFace(elsewhere);
-                  }
-                : undefined
-            }
-            onReasons={setWhy}
-          />
-        )}
+        {onDesk && deskPage}
         <div className="cv-main" hidden={onDesk}>
           {onDesk ? null : boardPage ? (
             <>
@@ -629,9 +693,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                       waits > 0 ? 'mở Bàn trả lời' : 'mở phiên kế tiếp'
                     }`}
                     // What conductors ask is answered at the desk; else to the next one waiting.
-                    onClick={() =>
-                      waits > 0 ? setView('desk') : nextWaiting && openFace(nextWaiting)
-                    }
+                    onClick={() => (waits > 0 ? openDesk() : nextWaiting && openFace(nextWaiting))}
                   >
                     {Math.max(waiting.length, waits)} <span>chờ bạn</span>
                   </button>
@@ -740,8 +802,19 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                 addressed={spokenTo && conductorFaceId(spokenTo.id)}
                                 camera={prefs.camera}
                                 beside={
-                                  planned && planned.plan!.planId !== shut ? PLAN_SPACE : undefined
+                                  deskBeside
+                                    ? DESK_SPACE
+                                    : planned && planned.plan!.planId !== shut
+                                      ? PLAN_SPACE
+                                      : undefined
                                 }
+                                asked={mayAct ? asked : undefined}
+                                answering={
+                                  deskBeside && deskShown !== undefined
+                                    ? { id: deskShown, round: deskRound }
+                                    : undefined
+                                }
+                                onAnswer={openDesk}
                                 onCamera={keepCamera}
                                 onFace={openFace}
                                 onWork={openWork}
@@ -756,6 +829,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               />
                             </ClientContext>
                           </div>
+                          {deskBeside && deskPage}
                           {spokenTo !== undefined && <CanvasTools groups={tools} />}
                           {available && !conductorClient.getState().readOnly && (
                             <>

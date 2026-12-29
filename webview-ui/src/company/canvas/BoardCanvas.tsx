@@ -83,6 +83,8 @@ const READING_ZOOM = 0.45;
 export const NARROW_WINDOW = 900;
 /** Terminals are large: their first fit may go lower, and below `TINY` only names are drawn. */
 const TILES_ZOOM = 0.24;
+/** The tile of who asks is brought near enough to be read. */
+const ANSWER_ZOOM = 0.8;
 const TINY = 0.4;
 /** A pointer that moved less than this (px) only pressed. */
 const DRAG_FROM = 4;
@@ -91,6 +93,11 @@ const REVEAL_MARGIN = 48;
 const REST_STEP = 30;
 const STRIP_SIDE = 28;
 const MORE_WORK = 80;
+
+export interface Asked {
+  id: string;
+  keys: readonly string[];
+}
 
 export interface BoardCanvasProps {
   groups: readonly CanvasGroup[];
@@ -105,6 +112,12 @@ export interface BoardCanvasProps {
   camera: CanvasPrefs['camera'];
   /** The width the open plan takes on the right. */
   beside?: number;
+  /** Who waits for an answer: an item of the desk and the cards it may stand on, nearest first. */
+  asked?: readonly Asked[];
+  /** The item that is open at the desk; another `round` goes to its tile again. */
+  answering?: { id: string; round: number };
+  /** Opens an item at the desk. */
+  onAnswer?: (id: string) => void;
   onCamera: (camera: CanvasPrefs['camera']) => void;
   onFace: (face: CanvasFace) => void;
   onWork: (work: CanvasWork) => void;
@@ -534,6 +547,35 @@ export function BoardCanvas(props: BoardCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new choice or a new window size moves the picture
   }, [chosen, width, height, placed]);
 
+  // The item of the desk that stands on each card; a card with several opens the first.
+  const { asked, answering } = props;
+  const askedOn = useMemo(() => {
+    const on = new Map<string, string>();
+    const at = new Map<string, string>();
+    for (const { id, keys } of asked ?? []) {
+      const key = keys.find((one) => layout.items.has(one));
+      if (key === undefined) continue;
+      at.set(id, key);
+      if (!on.has(key)) on.set(key, id);
+    }
+    return { on, at };
+  }, [asked, layout]);
+  const asker = answering && askedOn.at.get(answering.id);
+  const askerBox = asker === undefined ? undefined : layout.items.get(asker);
+  useEffect(() => {
+    if (askerBox === undefined || width === 0 || !placed) return;
+    // Someone types in another tile: it does not go from under the hands.
+    if (document.activeElement?.matches('.cv-tile :is(input, textarea)')) return;
+    move({
+      type: 'aim',
+      box: askerBox,
+      beside: props.beside ?? 0,
+      reserved: DOCK_SPACE,
+      least: ANSWER_ZOOM,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each item that is opened
+  }, [asker, answering?.id, answering?.round, width === 0, placed]);
+
   const [focused, setFocused] = useState<string | null>(null);
   const [live, setLive] = useState<string | null>(null);
   /** The tile that fills the window. */
@@ -547,7 +589,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // A big canvas draws only the cards near the window; the wires stay.
   const light = items.length > LIGHT_ABOVE && placed;
   const drawn = ({ item }: { item: CanvasItem }) =>
-    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused, wide], camera);
+    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused, wide, asker], camera);
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
     <div
@@ -593,6 +635,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           readOnly={props.readOnly}
           follow={job !== undefined && followed.has(draftKey(conductor.id, job.id))}
           folded={!full && moved[item.key]?.folded === true}
+          asked={askedOn.on.get(item.key)}
+          answered={asker === item.key}
+          onAnswer={props.onAnswer}
           live={live === item.key}
           onLive={() => setLive(item.key)}
           framed={frame !== undefined && !alone}

@@ -39,6 +39,8 @@ export type CameraAction =
       beside?: number;
     }
   | { type: 'pan'; dx: number; dy: number }
+  /** Glides to one thing, drawn no smaller than `least` while it fits. */
+  | { type: 'aim'; box: Point & Size; beside: number; reserved: number; least: number }
   | { type: 'zoom'; factor: number; at?: Point; ease: boolean };
 
 export const START: Camera = {
@@ -84,6 +86,31 @@ function fit(state: Camera, fitted: Extract<CameraAction, { type: 'fit' }>): Cam
   return { ...shown, k, x, y };
 }
 
+/** Kept around what the picture was aimed at. */
+const AIM_MARGIN = 24;
+
+function aim(state: Camera, aimed: Extract<CameraAction, { type: 'aim' }>): Camera {
+  const { box, beside, reserved, least } = aimed;
+  const { size } = state;
+  if (size.width === 0) return state;
+  const width = size.width - beside >= BESIDE_LEAST ? size.width - beside : size.width;
+  const height = size.height - reserved;
+  const fits = Math.min(
+    (width - 2 * AIM_MARGIN) / box.width,
+    (height - 2 * AIM_MARGIN) / box.height,
+  );
+  const k = Math.max(ZOOM_MIN, Math.min(fits, Math.max(state.k, least)));
+  return {
+    ...state,
+    k,
+    x: width / 2 - (box.x + box.width / 2) * k,
+    y: height / 2 - (box.y + box.height / 2) * k,
+    held: true,
+    far: k < FAR_BELOW,
+    ease: true,
+  };
+}
+
 const GROUND_STEP = 26;
 /** Closer than this the dots of the ground would run into a grey. */
 const GROUND_LEAST = 16;
@@ -106,6 +133,8 @@ export function camera(state: Camera, action: CameraAction): Camera {
       return { ...state, held: false, far: false, round: state.round + 1 };
     case 'fit':
       return fit(state, action);
+    case 'aim':
+      return aim(state, action);
     case 'pan':
       return {
         ...state,

@@ -1,11 +1,12 @@
 /**
  * DeskPage, "Bàn trả lời": the queue of everything that waits for the user, and one item of it
- * large. A page of its own, or a column that stays open beside the canvas.
+ * large. A card on the canvas beside the tile of who asks, or a page of its own.
  */
 
 import './desk.css';
 
 import {
+  type CSSProperties,
   type KeyboardEvent,
   useCallback,
   useEffect,
@@ -16,6 +17,7 @@ import {
 
 import type { Orchestra } from '../../../../core/src/orchestra.js';
 import { Icon } from '../components/Icon.js';
+import { SessionFace } from '../projects/SessionFace.js';
 import { useNow } from '../useNow.js';
 import { DeskItem } from './DeskItem.js';
 import {
@@ -29,6 +31,7 @@ import {
   type Suggested,
   whoOf,
 } from './deskQueue.js';
+import { lookOf, namesOf, optionWords, titleLine } from './deskWords.js';
 import { PlanPanel } from './PlanPanel.js';
 import type { PlanChoices, PlanReasons } from './planRows.js';
 import { RouteProvider } from './routeContext.js';
@@ -52,8 +55,8 @@ export function SuggestedCheck({
           return (
             <li key={entry.id}>
               <small>{whoOf(entry)}</small>
-              <p>{entry.text}</p>
-              <b>{label}</b>
+              <p>{titleLine(entry)}</p>
+              <b>{optionWords(label).text}</b>
               {hint && <small>{hint}</small>}
             </li>
           );
@@ -78,9 +81,11 @@ interface Props {
   loaded: boolean;
   /** Why it cannot be read. */
   trouble: string;
-  /** Stands beside the canvas. */
+  /** A card on the canvas. */
   beside: boolean;
-  /** Turns the page into a column and back; without it, the window is too narrow for one. */
+  /** The user picked an item: the canvas goes to who asks it. */
+  onFind?: () => void;
+  /** Turns the page into a card and back; without it, the window is too narrow for one. */
   onBeside?: () => void;
   onClose: () => void;
   /** To a session that waits but is no conductor's: it is answered where it runs. */
@@ -120,6 +125,7 @@ function Plan({
 
 export function DeskPage(props: Props) {
   const { desk, orchestras, loaded, trouble, beside, onBeside, onElsewhere, onReasons } = props;
+  const { onFind } = props;
   const { entries, shown, drafts, held, unsent } = useSyncExternalStore(
     desk.subscribe,
     desk.getState,
@@ -132,7 +138,7 @@ export function DeskPage(props: Props) {
   // Nothing of it waits any more: what comes next is not covered by an old list.
   if (checking && !checking.some(({ entry: { id } }) => entries.some((one) => one.id === id)))
     setChecking(null);
-  // The keys count at once on the page; a column leaves the keyboard where it is.
+  // The keys count at once on the page; a card leaves the keyboard where it is.
   useEffect(() => {
     if (!beside) root.current?.focus({ preventScroll: true });
   }, [beside]);
@@ -160,16 +166,19 @@ export function DeskPage(props: Props) {
   const pick = (id: string) => {
     setChecking(null);
     desk.show(id);
+    onFind?.();
     // So that the next Enter sends, and does not press this row again.
     root.current?.focus({ preventScroll: true });
   };
   const waits = deskCount(entries);
-  const side = beside ? 'Mở cả trang' : 'Giữ cạnh canvas';
+  const look = entry && lookOf(entry, orchestras);
+  const side = beside ? 'Mở cả trang' : 'Về canvas';
   return (
     <section
       ref={root}
       className="cv-desk"
       data-beside={beside}
+      style={look && ({ '--face-hue': look.hue } as CSSProperties)}
       aria-label="Bàn trả lời"
       tabIndex={-1}
       onKeyDown={press}
@@ -214,7 +223,7 @@ export function DeskPage(props: Props) {
           <nav aria-label="Hàng chờ">
             {deskGroups(entries).map(({ title, items }) => (
               <section key={title}>
-                <h2>{title}</h2>
+                <h2 data-later={items[0].later}>{title}</h2>
                 <ul>
                   {items.map((one) => (
                     <li key={one.id}>
@@ -222,12 +231,12 @@ export function DeskPage(props: Props) {
                         type="button"
                         aria-current={one.id === shown && !checking ? 'true' : undefined}
                         data-asked={one.askedBack !== undefined}
+                        style={{ '--face-hue': lookOf(one, orchestras).hue } as CSSProperties}
                         onClick={() => pick(one.id)}
                       >
-                        <small>
-                          {one.later || one.who === one.project ? one.project : whoOf(one)}
-                        </small>
-                        <span>{one.text.trim().split('\n')[0]}</span>
+                        <SessionFace mood="waiting" size="lg" {...lookOf(one, orchestras)} />
+                        <b>{namesOf(one)}</b>
+                        <span>{titleLine(one)}</span>
                         <small>{one.askedBack ? 'Đang trả lời bạn' : metaOf(one, now)}</small>
                       </button>
                     </li>
@@ -257,6 +266,8 @@ export function DeskPage(props: Props) {
               entry={entry}
               draft={drafts[entry.id] ?? EMPTY_DRAFT}
               now={now}
+              look={look!}
+              onFind={beside ? onFind : undefined}
               plan={
                 entry.kind === 'plan' && (
                   <Plan

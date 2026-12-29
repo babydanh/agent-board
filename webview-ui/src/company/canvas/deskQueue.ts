@@ -210,6 +210,14 @@ export class Desk {
 
   readonly getState = (): DeskState => this.state;
   readonly getCount = (): number => deskCount(this.state.entries);
+  /** Who waits, as one text: it changes only with them, so the canvas is not drawn for less. */
+  readonly getAsked = (): string =>
+    JSON.stringify(
+      this.state.entries
+        .filter((one) => !one.askedBack)
+        .map(({ id, owner, jobId }) => [id, owner, jobId]),
+    );
+  readonly getShown = (): string | undefined => this.state.shown;
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

@@ -345,6 +345,7 @@ const draw = (over: Partial<OrchestraDeskItem>, draft = {}) =>
       entry: item('a', over),
       draft: { ...EMPTY_DRAFT, ...draft },
       now: 61_000,
+      look: { hue: 1 },
       desk: open([item('a', over)]).desk,
     }),
   );
@@ -353,7 +354,7 @@ describe('TC-DESK-09 one item, large', () => {
   it('has everything needed to decide', () => {
     const html = draw({ project: 'Cửa hàng', who: 'Backend', detail: 'Nút mua' });
     for (const word of [
-      ...['Cửa hàng', 'Backend', '1 phút', 'Câu a?', 'Nút mua', 'Đỏ (đề xuất)', 'nổi nhất'],
+      ...['Cửa hàng', 'Backend', '1 phút', 'Câu a?', 'Nút mua', 'Đỏ', 'đề xuất', 'nổi nhất'],
       ...['Khác', 'Gửi', 'Hỏi lại', 'Để sau', 'type="radio"'],
     ])
       expect(html).toContain(word);

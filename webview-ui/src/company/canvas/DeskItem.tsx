@@ -3,6 +3,7 @@
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 
+import { SessionFace } from '../projects/SessionFace.js';
 import { DeskFrame } from './DeskFrame.js';
 import {
   type Desk,
@@ -14,6 +15,9 @@ import {
   valuesOf,
   whoOf,
 } from './deskQueue.js';
+import { contextOf, type DeskLook, namesOf, optionWords, titleParts } from './deskWords.js';
+import { Parts, Rich } from './Rich.js';
+import { partsOf } from './richLines.js';
 
 /** The choices that have a key of their own. */
 const KEYS = 9;
@@ -47,6 +51,10 @@ interface Props {
   entry: DeskEntry;
   draft: Draft;
   now: number;
+  /** The face and the colour of who asks. */
+  look: DeskLook;
+  /** Shows the asker's tile on the canvas. */
+  onFind?: () => void;
   /** A plan's parts, with the buttons that answer it. */
   plan?: ReactNode;
 }
@@ -63,21 +71,26 @@ function Choices({ desk, entry, draft }: Pick<Props, 'desk' | 'entry' | 'draft'>
   return (
     <fieldset>
       <legend className="sr-only">{entry.text}</legend>
-      {entry.options.map(({ value, label, hint }, at) => (
-        <label key={value} className="cv-desk-pick">
-          <input
-            type={type}
-            name={name}
-            checked={draft.chosen.includes(value) && (entry.multi || !draft.other)}
-            onChange={() => desk.choose(value)}
-          />
-          <span>
-            {label}
-            {hint && <small>{hint}</small>}
-          </span>
-          {at < KEYS && <kbd aria-hidden="true">{at + 1}</kbd>}
-        </label>
-      ))}
+      {entry.options.map(({ value, label, hint }, at) => {
+        const { letter, suggested, text } = optionWords(label);
+        return (
+          <label key={value} className="cv-desk-pick">
+            <input
+              type={type}
+              name={name}
+              checked={draft.chosen.includes(value) && (entry.multi || !draft.other)}
+              onChange={() => desk.choose(value)}
+            />
+            {letter && <b className="cv-desk-letter">{letter}</b>}
+            <span>
+              <Parts parts={partsOf(text)} />
+              {suggested && <em>đề xuất</em>}
+              {hint && <small>{hint}</small>}
+            </span>
+            {at < KEYS && <kbd aria-hidden="true">{at + 1}</kbd>}
+          </label>
+        );
+      })}
       {words && (
         <div className="cv-desk-pick">
           {entry.options.length > 0 && (
@@ -132,7 +145,7 @@ function Back({ desk, entry, busy, text }: Pick<Props, 'desk' | 'entry'> & Askin
   );
 }
 
-export function DeskItem({ desk, entry, draft, now, plan }: Props) {
+export function DeskItem({ desk, entry, draft, now, look, onFind, plan }: Props) {
   const root = useKeysBack<HTMLElement>(desk);
   const { busy, back, error } = draft;
   const submit = (event: FormEvent) => {
@@ -144,7 +157,18 @@ export function DeskItem({ desk, entry, draft, now, plan }: Props) {
     flushSync(() => desk.edit({ back: back === undefined ? '' : undefined }));
     root.current?.querySelector<HTMLElement>('.cv-desk-back input')?.focus();
   };
-  const Body = entry.kind === 'permission' ? 'pre' : 'p';
+  const context = contextOf(entry);
+  const said =
+    context &&
+    (entry.kind === 'permission' ? (
+      <pre className="cv-desk-detail">{context}</pre>
+    ) : (
+      <div className="cv-desk-detail">
+        <Rich text={context} />
+      </div>
+    ));
+  // Its choices say what a choice is about; what was said around it is there to look up.
+  const under = entry.kind === 'choice';
   const more = !entry.push && (
     <>
       <button
@@ -168,11 +192,21 @@ export function DeskItem({ desk, entry, draft, now, plan }: Props) {
   return (
     <article ref={root} className="cv-desk-item" aria-busy={busy}>
       <header>
-        <b>{[...new Set([entry.project, whoOf(entry)])].join(' › ')}</b>
-        <small>{metaOf(entry, now)}</small>
+        <SessionFace mood="waiting" size="lg" {...look} />
+        <span>
+          <b>{namesOf(entry)}</b>
+          <small>{metaOf(entry, now)}</small>
+        </span>
+        {onFind && (
+          <button type="button" className="cv-desk-find" onClick={onFind}>
+            Tới ô
+          </button>
+        )}
       </header>
-      <h2>{entry.text}</h2>
-      {entry.detail && <Body className="cv-desk-detail">{entry.detail}</Body>}
+      <h2>
+        <Parts parts={titleParts(entry)} />
+      </h2>
+      {!under && said}
       {entry.askedBack && (
         <p className="cv-desk-asked" role="status">
           Đang trả lời bạn: {entry.askedBack.text}
@@ -201,6 +235,12 @@ export function DeskItem({ desk, entry, draft, now, plan }: Props) {
             {more}
           </div>
         </form>
+      )}
+      {under && said && (
+        <section className="cv-desk-around">
+          <h3>Bối cảnh</h3>
+          {said}
+        </section>
       )}
       {back !== undefined && <Back desk={desk} entry={entry} busy={busy} text={back} />}
       {error && (

@@ -26,6 +26,8 @@ interface Props {
     open: boolean;
     /** What waits at the desk. Null on a shared link: it has neither desk nor trace. */
     desk: number | null;
+    /** The desk stands on the canvas. */
+    deskOpen?: boolean;
     onTrace: () => void;
     onToggle: () => void;
     onSettings: () => void;
@@ -83,9 +85,9 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     ...navItems.filter((item) => item.page === 'ledger').map(page),
   ];
   if (conductors !== null && conductors.desk !== null) {
-    const { desk, onTrace } = conductors;
+    const { desk, deskOpen, onTrace } = conductors;
     rail.push(
-      { ...boardView('desk', 'Bàn trả lời', 'help'), waits: desk },
+      { ...boardView('desk', 'Bàn trả lời', 'help'), waits: desk, pressed: deskOpen },
       { label: 'Vết', icon: 'file-text', run: onTrace },
     );
   }
