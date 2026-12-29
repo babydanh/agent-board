@@ -785,6 +785,48 @@ fn worker_of(service: &Service) -> String {
     worker.expect("the worker was made").id.clone()
 }
 
+/// TC-CLOUD-01: what a worker committed on its own branch goes with it to another machine.
+#[tokio::test]
+async fn a_workers_own_commits_go_with_its_work_to_a_machine() {
+    let (root, origin, orchestra) = project();
+    let work = std::path::PathBuf::from(&orchestra.folder);
+    let own = root.join("own");
+    let own_name = own.to_str().unwrap();
+    git(
+        &work,
+        &["worktree", "add", "-q", "-b", "orchestra/w1", own_name],
+    );
+    git(&own, &["commit", "-qm", "theirs", "--allow-empty"]);
+    let mut saved = planned(&orchestra.folder);
+    saved["orchestras"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "w1", "name": "Backend",
+        "folder": own, "look": 1, "session": null, "next": 1, "jobs": [], "chat": [],
+        "below": "o1" }));
+    std::fs::write(root.join("orchestra.json"), saved.to_string()).unwrap();
+    let service = worker_plan(&root, &orchestra.folder, "p2", "j5").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.commits, 2, "the user is told of both");
+    press_on(&routes, "p2", "j5", "danh3").await;
+    assert_eq!(worker_of(&service), "w1");
+    let heads = git(
+        &origin,
+        &["for-each-ref", "--format=%(refname:short) %(subject)"],
+    );
+    let sent = heads.lines().find(|line| line.starts_with("orch/"));
+    assert!(
+        sent.is_some_and(|line| line.ends_with(" theirs")),
+        "{heads}"
+    );
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// The worker goes back to the machine and session it was on, at the same path.
 #[tokio::test]
 async fn a_worker_returns_to_its_last_machine_and_session_with_its_notebook() {

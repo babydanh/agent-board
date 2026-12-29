@@ -1,3 +1,50 @@
+# HANDOFF: Orchestra, thợ rảnh và mã của thợ trên cloud (29/12/2026 đêm)
+
+Phiên: cc-c1f6598f-b65f-43d3-81fb-0fbfacf3efa6 (tra OpenViking khi cần chi tiết).
+
+## Mục tiêu
+
+Người dùng: app phải tự phân bổ, "chịu khó phân phối lên cloud", xong thì dọn cloud; hết việc trùng, đỡ token, gọn, mượt.
+
+## Trạng thái
+
+- Bản 14bfa67ee đã cài lúc 21:35 và đang chạy. Chi tiết ở mục "Đợt tối ưu" bên dưới.
+- Commit WIP ngay sau đó, CHƯA có kết quả test, CHƯA đóng gói:
+  - `service/tree.rs`: `MAX_WORKERS` 12 chỉ đếm thợ đang có việc, `MAX_CREW` 40 tính cả thợ rảnh (TC-WAIT-26). TC-WAIT-15 và 24 đổi theo: 12 thợ phải thật sự có việc.
+  - `machines/cloud.rs` `ahead_in`, `machines/plans.rs` `own_work`: việc gửi lên cloud lấy commit ở nhánh riêng của thợ (TC-CLOUD-01).
+- danh4 đang chạy đỏ rồi xanh: `/var/tmp/az-engine/w.out` (mục "== DO", "== SUA", dòng cuối "xong").
+- Cloud: `~/.pixel-agents/route.json` bật danh1, 3, 4 (2 việc) và danh5 (1 việc); Salesbot bỏ chế độ "chỉ máy nhà". Mỗi máy tối đa 3 phiên tmux, phiên xong mà không đóng vẫn chiếm chỗ.
+- Gấu Trúc (LamThem j542, danh1): đã chuyển nhánh `tho-app/o27` sang bằng bundle và nhắn làm tiếp lúc khoảng 22:25; chưa xem kết quả.
+
+## Tiếp theo
+
+1. Đọc `w.out`: phần DO phải đỏ đúng lý do, phần SUA phải xanh.
+2. Trọn bộ trên danh4: fmt, test `pa-orchestra pa-server pa-services`, clippy 4 gói `-D warnings` (mẫu `/var/tmp/az-engine/r3-run.sh`). Ổ đầy thì `cargo clean -p` bốn gói.
+3. Đóng gói, báo người dùng trước khi đóng app, chờ lúc không có lượt test dài, rồi cài: `C:/Users/GIGABYTE/AppData/Local/Temp/claude/s/446364103069/scratchpad/cai2.ps1` (đổi tên bản sao lưu trước), mở bằng `V:/orchestra/Mo Orchestra.vbs`.
+4. Kiểm Gấu Trúc, và việc Salesbot trên danh3, danh4 (j545 tới j549, j560).
+
+## Đã thử
+
+- `instabox exec --timeout` quá 600 giây bị từ chối: chạy nền bằng `nohup setsid` rồi hỏi lại.
+- Clippy trên Windows không thấy lỗi ở nhánh `cfg(not(windows))`: phải chạy cả trên cloud.
+- Em lỡ `pkill cargo` trên danh4 khi máy có phiên khác: đừng lặp lại, chỉ tắt đúng tiến trình của mình.
+
+## Ràng buộc
+
+- Không push, không deploy, không đọc prod khi chưa hỏi trong lượt đó; Salesbot chỉ hỏi MỘT lần khi test xanh và soát xong.
+- Không đóng phiên cloud còn mã chưa gộp khi người dùng chưa đồng ý. Không bật cửa sổ lên màn hình khi chạy thử.
+- Trả lời 100% tiếng Việt, kết luận trước.
+
+## Câu hỏi còn mở
+
+- Đóng năm phiên cloud cũ (giữ mã): `bot-log-train`, `lich-timeline` (danh1), `admin-az`, `chup-lien-mach` (danh5), `handoff-20261228-134459` (danh3)? Đề xuất đóng cả năm.
+- Người dùng cần trả lời câu xin phép gộp PR #65 ở ô "Demo novaplan"; nó chặn ba việc của LamThem.
+- Defender bỏ qua thư mục build? Push nhánh `feat/orchestra`?
+- Salesbot: 32 ca đỏ ngoài API được Backend báo là có từ trước, 3 suite API đỏ chưa xem.
+- Thẻ "Quét lại chi nhánh ABBank" ghi hỏng nhưng thợ khác báo đã nạp ABBank: đừng chạy lại khi chưa kiểm.
+
+---
+
 # HANDOFF: Orchestra, ghép hai phần làm trên cloud (29/12/2026)
 
 Ghép `cloud/danh4-az-engine` (phần máy) và `cloud/danh3-az-page` (giao diện) vào `feat/orchestra`. Dưới đây là hai bàn giao gốc, giữ nguyên.

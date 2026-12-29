@@ -663,6 +663,13 @@ impl Routes {
         let placed = by_repository(placed, &orchestra, &parts);
         let mut remote = 0;
         let workers = self.workers_of(&orchestra.id, &parts);
+        let mut own = 0;
+        for group in placed.iter().filter(|group| group.machine.is_some()) {
+            let app = app_of(&orchestra, &parts, &group.job_ids[0]);
+            let project = there.projects.get(&app);
+            let more = self.own_work(&group.job_ids, &workers, project).await;
+            own += more.map_or(0, |(_, count)| count);
+        }
         let groups = placed.into_iter().map(|group| {
             let named = group.machine.as_ref().map(|machine| {
                 remote += 1;
@@ -694,7 +701,7 @@ impl Routes {
         Ok(Preview {
             groups,
             plan_id: plan.plan_id,
-            commits: projects().map(|p| p.commits).sum(),
+            commits: projects().map(|p| p.commits).sum::<u32>() + own,
             uncommitted: projects().map(|p| p.uncommitted).sum(),
             seen: seen(&there),
             machines: there.on,
@@ -861,6 +868,17 @@ impl Routes {
         }
     }
 
+    /// What the worker of all these parts has committed that `project` lacks.
+    async fn own_work(
+        &self,
+        jobs: &[String],
+        workers: &BTreeMap<String, String>,
+        project: Option<&Project>,
+    ) -> Option<(String, u32)> {
+        let worker = self.orchestra(one_worker(jobs, workers)?).ok()?;
+        project?.ahead_in(Path::new(&worker.folder)).await
+    }
+
     /// The groups exactly as the press names them: one machine for every part.
     fn as_pressed(
         &self,
@@ -1020,7 +1038,14 @@ impl Routes {
         let workers = self.context.service.workers_away(&orchestra.id);
         for (at, shown) in shown.into_iter().enumerate() {
             let (before, rest) = records.split_at_mut(at);
-            self.for_worker(&mut rest[0], &workers, before, shown);
+            let record = &mut rest[0];
+            self.for_worker(record, &workers, before, shown);
+            let project = there
+                .projects
+                .get(&app_of(&orchestra, &parts, &record.job_ids[0]));
+            if let Some((head, _)) = self.own_work(&record.job_ids, &workers, project).await {
+                record.head = head;
+            }
         }
         in_turn(&mut records, &parts);
         // Before the list of parts: a close in between then shows, instead of running twice.

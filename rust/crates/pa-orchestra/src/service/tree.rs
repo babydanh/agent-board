@@ -13,8 +13,20 @@ use crate::conductor::{
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
-/// Workers one project may have.
+/// Workers of one project that may have work at once.
 const MAX_WORKERS: usize = 12;
+/// Workers one project may have, those at rest included.
+const MAX_CREW: usize = 40;
+
+/// Whether project `id` may get one more worker: those at rest do not count against the work.
+fn has_room(state: &State, id: &str) -> bool {
+    let crew = crew_of(state, id);
+    let at_work = crew.iter().filter(|&&at| {
+        let one = &state.conductors[at];
+        one.work_files().is_some() || super::beside::awaited(state, one.id())
+    });
+    crew.len() < MAX_CREW && at_work.count() < MAX_WORKERS
+}
 
 /// Before a press is taken: each part for someone below gets the conductor it names, a worker
 /// being made when the project has none of that name.
@@ -170,7 +182,7 @@ fn below(
         let second = super::beside::beside(state, id, &worker, part, taken);
         return Some(second.unwrap_or(worker));
     }
-    if workers().count() >= MAX_WORKERS {
+    if !has_room(state, id) {
         return None;
     }
     Some(hire(state, id, part, parts))
@@ -185,7 +197,8 @@ pub(super) fn place_again(state: &mut State, id: &str, job_id: &str) -> Result<(
     let still = state.find(id).and_then(|c| c.refused_part(job_id));
     if still.is_some() {
         return Err(format!(
-            "Dự án vẫn đủ {MAX_WORKERS} thợ: bỏ bớt một thợ rồi bấm Làm tiếp"
+            "Dự án vẫn đủ {MAX_WORKERS} thợ đang có việc: đợi một thợ xong hoặc bỏ bớt một thợ, \
+             rồi bấm Làm tiếp"
         ));
     }
     Ok(())
@@ -384,8 +397,8 @@ fn refuse_unplaced(state: &mut State) -> bool {
             )
         } else {
             format!(
-                "Dự án đã đủ {MAX_WORKERS} thợ nên không thêm được thợ mới, phần này chưa được \
-                 giao. Giao lại cho một thợ đang có: {names}."
+                "Dự án đã đủ {MAX_WORKERS} thợ đang có việc nên không thêm được thợ mới, phần \
+                 này chưa được giao. Giao lại cho một thợ đang có: {names}."
             )
         };
         for job in &lost {
@@ -553,7 +566,7 @@ impl Service {
         if name.is_empty() || name.chars().count() > MAX_NAME || taken {
             return Err(BAD_NAME.to_owned());
         }
-        if crew.len() >= MAX_WORKERS {
+        if !has_room(&state, id) {
             return Err(FULL.to_owned());
         }
         let part = PlanPart {
