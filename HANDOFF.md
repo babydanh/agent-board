@@ -6,29 +6,22 @@ Phiên: cc-c1f6598f-b65f-43d3-81fb-0fbfacf3efa6 (tra OpenViking khi cần chi ti
 
 Người dùng: app phải tự phân bổ, "chịu khó phân phối lên cloud", xong thì dọn cloud; hết việc trùng, đỡ token, gọn, mượt.
 
-## Trạng thái
+## Trạng thái (22:45)
 
-- Bản 14bfa67ee đã cài lúc 21:35 và đang chạy. Chi tiết ở mục "Đợt tối ưu" bên dưới.
-- Commit WIP ngay sau đó, CHƯA có kết quả test, CHƯA đóng gói:
-  - `service/tree.rs`: `MAX_WORKERS` 12 chỉ đếm thợ đang có việc, `MAX_CREW` 40 tính cả thợ rảnh (TC-WAIT-26). TC-WAIT-15 và 24 đổi theo: 12 thợ phải thật sự có việc.
-  - `machines/cloud.rs` `ahead_in`, `machines/plans.rs` `own_work`: việc gửi lên cloud lấy commit ở nhánh riêng của thợ (TC-CLOUD-01).
-- danh4 đang chạy đỏ rồi xanh: `/var/tmp/az-engine/w.out` (mục "== DO", "== SUA", dòng cuối "xong").
-- Cloud: `~/.pixel-agents/route.json` bật danh1, 3, 4 (2 việc) và danh5 (1 việc); Salesbot bỏ chế độ "chỉ máy nhà". Mỗi máy tối đa 3 phiên tmux, phiên xong mà không đóng vẫn chiếm chỗ.
-- Gấu Trúc (LamThem j542, danh1): đã chuyển nhánh `tho-app/o27` sang bằng bundle và nhắn làm tiếp lúc khoảng 22:25; chưa xem kết quả.
+Người dùng chọn phương án A (màn Xưởng). Kế hoạch: `openspec/changes/orchestra-factory-view/`.
+
+- Bản đang cài trên máy: 14bfa67ee. Mọi thứ dưới đây CHƯA cài.
+- Xong và xanh trên `feat/orchestra`: đếm thợ (TC-WAIT-26), gửi commit nhánh thợ (TC-CLOUD-01), ghi sổ rồi mở phiên mới thay vì nén (TC-CLEAR-01, 02), Windows báo việc xong, hỏng và câu hỏi bị quên (TC-NEWS-01, 02). Trên danh4: test 1748 đạt, clippy 0. Tại máy: `cargo test waiting` 7 đạt, clippy 0.
+- Đang chạy: danh3 tmux `xuong` (nhánh `cloud/danh3-xuong`, giao diện), danh4 tmux `nen` (nhánh `cloud/danh4-nen`, Rust). Xong thì có `/data/home/xuong-xong.md`, `/data/home/nen-xong.md`. Hai nhánh chỉ nằm trên máy cloud, lấy về bằng `git bundle` và `instabox pull`.
+- `canh.sh` trong scratchpad canh hai phiên.
 
 ## Tiếp theo
 
-1. Đọc `w.out`: phần DO phải đỏ đúng lý do, phần SUA phải xanh.
-2. Trọn bộ trên danh4: fmt, test `pa-orchestra pa-server pa-services`, clippy 4 gói `-D warnings` (mẫu `/var/tmp/az-engine/r3-run.sh`). Ổ đầy thì `cargo clean -p` bốn gói.
-3. Đóng gói, báo người dùng trước khi đóng app, chờ lúc không có lượt test dài, rồi cài: `C:/Users/GIGABYTE/AppData/Local/Temp/claude/s/446364103069/scratchpad/cai2.ps1` (đổi tên bản sao lưu trước), mở bằng `V:/orchestra/Mo Orchestra.vbs`.
-4. Kiểm Gấu Trúc, và việc Salesbot trên danh3, danh4 (j545 tới j549, j560).
-
-5. **Nhắc khi việc xong (người dùng vừa than, 22:21): "sao task nào xong rồi tới đâu rồi nó không nhắc mình".** Nguyên nhân:
-   - `webview-ui/src/company/canvas/news.ts` `useNews` chỉ báo khi `visibilityState` khác `visible`; cửa sổ app nằm sau cửa sổ khác vẫn tính là `visible`, nên gần như không bao giờ báo. Nút "Báo khi xong hoặc hỏng" cũng phải bật tay.
-   - `rust/apps/desktop/src-tauri/src/waiting.rs` chỉ báo câu hỏi, không báo việc xong hay hỏng; `server.rs` `tell` bỏ qua khi app ở trước mặt, và chỉ báo một lần.
-   - Dự định: `waiting.rs` báo cả phần xong, phần hỏng và dự án xong hết bằng thông báo Windows, kể cả khi app ở trước mặt; câu hỏi để quá 2 phút thì nhắc lại một lần. Bỏ `useNews` trong app để không báo hai lần. Test đỏ trước, trong `waiting.rs`.
-6. **Salesbot rời cloud lúc 22:18** vì commit nền `e0b0ae86` chỉ có trên nhánh của thợ o19, còn thợ nhận việc là thợ khác (o37, o38). `own_work` mới gửi nhánh của chính thợ đó, chưa đủ cho ca này: cần gửi cả nhánh của phần đứng trước hoặc nhánh nền mà kế hoạch nêu.
-   Gấu Trúc (j542) đã xong 22:20.
+1. Lấy hai nhánh về, soát diff, `git merge --no-ff`, xem ảnh ở `/data/home/xuong-anh`.
+2. Chạy trọn bộ một lần: 3 gói Rust, clippy, tsc, vitest, eslint, build.
+3. Nút "Báo khi xong hoặc hỏng" (`news.ts`) có thể báo trùng với thông báo Windows trong app: tắt nó khi chạy trong app.
+4. Đóng gói, báo người dùng rồi mới đóng app, cài bằng `cai2.ps1` (đổi tên bản sao lưu trước).
+5. Đóng hai phiên `xuong`, `nen` và xoá gói tạm của mình (`/data/home/{x,m,w}.bundle`, `*.patch`).
 
 ## Đã thử
 
