@@ -65,7 +65,6 @@ mod tests {
 
     /// TC-LOAD-03: the program gives way, and so does what it starts.
     #[test]
-    #[expect(clippy::unwrap_used, reason = "reads the priority back")]
     fn a_program_that_gives_way_starts_others_that_do() {
         use std::io::{BufRead as _, BufReader, Write as _};
         use std::process::{Command, Stdio};
@@ -82,8 +81,9 @@ mod tests {
         let lines = BufReader::new(shell.stdout.take().unwrap()).lines();
         let said: Vec<String> = lines.map_while(Result::ok).collect();
         shell.wait().unwrap();
+        // The shell writes its prompt before it.
         assert!(
-            said.iter().any(|line| line == "class=BelowNormal"),
+            said.iter().any(|line| line.ends_with("class=BelowNormal")),
             "{said:?}"
         );
     }

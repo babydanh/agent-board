@@ -29,7 +29,7 @@ pub(crate) const CALLS_LONG_MS: i64 = 30 * 60_000;
 /// A repo an agent touched within `GIT_BUSY_WINDOW_MS` is re-read this often.
 pub(crate) const GIT_REFRESH_MS: i64 = 2 * 60_000;
 /// A quiet repo is re-read this often: each read is about six git calls per checkout.
-pub(crate) const GIT_IDLE_REFRESH_MS: i64 = 5 * 60_000;
+pub(crate) const GIT_IDLE_REFRESH_MS: i64 = 15 * 60_000;
 pub(crate) const GIT_BUSY_WINDOW_MS: i64 = 10 * 60_000;
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const GIT_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -37,7 +37,7 @@ pub(crate) const REPO_CAP: usize = 24;
 pub(crate) const SHORT_SHA_LENGTH: usize = 8;
 pub(crate) const SHORT_ID_LENGTH: usize = 8;
 
-pub(crate) const OVERLAP_INTERVAL_MS: i64 = 5 * 60_000;
+pub(crate) const OVERLAP_INTERVAL_MS: i64 = 15 * 60_000;
 pub(crate) const OVERLAP_BASE: &str = "origin/main";
 pub(crate) const OVERLAP_BUDGET_SECONDS: u64 = 60;
 /// Budget plus slack: the script stops itself at the budget; this only bounds a hang.

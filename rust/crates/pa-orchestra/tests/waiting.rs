@@ -691,4 +691,7 @@ fn no_worker_starts_while_the_machine_is_full() {
     all[0].finished_work().unwrap();
     assert_eq!(seat_held(&mut all, 1, true, 1_000), [], "an idle one stays");
     assert_eq!(seated(&mut all, 3), ["w2"]);
+    // None at work: one starts, so that something gets done, and the rest wait.
+    let mut all = ["w3", "w4"].map(|id| without_a_place(id, &json!({})));
+    assert_eq!(seat_held(&mut all, 3, true, 1_000).len(), 1);
 }

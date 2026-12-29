@@ -1637,7 +1637,9 @@ impl Service {
         };
         if let Some(times) = pa_os::load::processor_times() {
             let full = lock(&self.load).look(times, now_ms());
-            self.full.store(full, Ordering::Relaxed);
+            if self.full.swap(full, Ordering::Relaxed) && !full {
+                self.hand_out_again();
+            }
         }
         for id in live {
             let _ = self.with(&id, |conductor, now| Ok(conductor.tick(now, idle)));

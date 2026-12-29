@@ -162,7 +162,8 @@ fn a_word_that_it_passed_is_not_a_pass() {
         let report = end(&mut c, g, "Test qua hết").unwrap_err();
         assert!(report.contains(expected), "{report}");
     }
-    // The check passed, but nothing was committed.
+    // The check passed, but the work was not committed. (Nothing left over: TC-DONE-01.)
+    std::fs::write(std::path::Path::new(&folder).join("left.txt"), "x").unwrap();
     let (mut c, g) = working(&folder, CHECK);
     run(&mut c, g, "t1", CHECK, None);
     let report = end(&mut c, g, "Xong").unwrap_err();

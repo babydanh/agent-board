@@ -48,14 +48,14 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
     seat_held(all, most, false, now)
 }
 
-/// The same; `held` while the machine is full: no worker gets a program then, unless none has one.
+/// The same; `full` while the machine is: no worker gets a program then, but one if none has.
 pub fn seat_held(
     all: &mut [Conductor],
     most: u32,
-    held: bool,
+    full: bool,
     now: i64,
 ) -> Vec<(String, Vec<Effect>)> {
-    let held = held && places_held(all) > 0;
+    let mut held = full && places_held(all) > 0;
     let mut free = (most as usize).saturating_sub(places_held(all));
     let mut leaving = all.iter().filter(|one| one.leaving()).count();
     let mut told = Vec::new();
@@ -74,6 +74,7 @@ pub fn seat_held(
         }
         if free > 0 || !needs {
             free -= usize::from(needs);
+            held |= full && needs;
             let effects = all[at].spawn();
             heavy |= all[at].runs_heavy();
             told.push((all[at].id.clone(), effects));
