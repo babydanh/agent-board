@@ -494,8 +494,8 @@ impl Conductor {
     /// The part of a job that is over because nobody could take it.
     pub(crate) fn refused_part(&self, job_id: &str) -> Option<PlanPart> {
         let job = self.jobs.iter().find(|job| job.wire.id == job_id)?;
-        let refused = matches!(job.wire.state, JobState::Stopped | JobState::Failed)
-            && job.wire.to.is_none();
+        let refused =
+            matches!(job.wire.state, JobState::Stopped | JobState::Failed) && job.wire.to.is_none();
         let terms = self.terms.get(job_id).filter(|_| refused)?;
         terms.refused.clone()
     }
