@@ -688,7 +688,7 @@ fn no_worker_starts_while_the_machine_is_full() {
     assert_eq!(seat_held(&mut all, 3, true, 1_000), []);
     feed(&mut all[0], 1, &say("Xong"), 2);
     feed(&mut all[0], 1, &result(), 3);
-    all[0].finished_work().unwrap();
+    all[0].finished_work().unwrap().1.unwrap();
     assert_eq!(seat_held(&mut all, 1, true, 1_000), [], "an idle one stays");
     assert_eq!(seated(&mut all, 3), ["w2"]);
     // None at work: one starts, so that something gets done, and the rest wait.
