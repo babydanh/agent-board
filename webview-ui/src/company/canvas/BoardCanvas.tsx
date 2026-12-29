@@ -5,6 +5,7 @@
 
 import {
   type CSSProperties,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -141,6 +142,8 @@ export interface BoardCanvasProps {
   answering?: { id: string; round: number };
   /** The tile the user looks for from the list of work; another `round` goes there again. */
   finding?: Finding;
+  /** The press that was answered last, kept while the canvas is away. */
+  found: RefObject<string | undefined>;
   /** A piece of work was pressed in the tile of who gave it. */
   onFind?: (task: Task, under: string) => void;
   /** Opens an item at the desk. */
@@ -632,7 +635,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const foundBox = foundKey === undefined ? undefined : layout.items.get(foundKey);
   const isThere = foundBox !== undefined;
   useEffect(() => {
-    if (foundBox === undefined || width === 0 || !placed) return;
+    if (finding === undefined || foundBox === undefined || width === 0 || !placed) return;
+    // The canvas may have been away since: what was brought into sight is not sought again.
+    const press = `${finding.round}:${foundKey}`;
+    if (props.found.current === press) return;
+    props.found.current = press;
     const was = places.current.moved[foundKey!];
     if (was?.folded) onMoved({ ...places.current.moved, [foundKey!]: { ...was, folded: false } });
     move({
@@ -643,7 +650,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       least: ANSWER_ZOOM,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each press
-  }, [foundKey, finding?.round, isThere]);
+  }, [foundKey, finding?.round, isThere, width === 0, placed]);
 
   // The head is chosen from the start: that lifts nothing until it is meant.
   const { lit, ...lifting } = useLit(faces.get(chosen ?? '')?.head ? undefined : chosen);

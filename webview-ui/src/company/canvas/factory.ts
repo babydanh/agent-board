@@ -103,11 +103,20 @@ function withPlans(orchestras: readonly Orchestra[]): Orchestra[] {
  * Whether the project that was given this shows it in its own band. What it has not taken up, and a
  * failure it does not show, stay with the one who gave it.
  */
-function isShownBelow(job: OrchestraJob, project: Orchestra | undefined): boolean {
+function isShownBelow(
+  job: OrchestraJob,
+  project: Orchestra | undefined,
+  tasks: readonly Task[],
+): boolean {
   if (!project || project.role === 'worker' || job.state === 'wait') return false;
   const since = job.startedAt ?? 0;
-  const taken = project.jobs.filter((one) => !isOver(one) || (one.startedAt ?? 0) >= since);
-  return job.state === 'failed' ? taken.some((one) => one.state === 'failed') : taken.length > 0;
+  // What was there before may be of an earlier piece of work, also when it is still open.
+  const taken = project.jobs.filter(
+    ({ startedAt }) => startedAt !== undefined && startedAt >= since,
+  );
+  if (job.state !== 'failed') return taken.length > 0;
+  const spare = new Set(tasks.filter((task) => task.spare).map(({ jobId }) => jobId));
+  return taken.some(({ id, state }) => state === 'failed' && !spare.has(id));
 }
 
 /** What needs the user first, then what runs, then the rest. */
@@ -121,12 +130,15 @@ export function bandsOf(
 ): Band[] {
   const all = withPlans(orchestras);
   const byId = new Map(all.map((one) => [one.id, one]));
-  const bands = taskGroups(all, { now }).flatMap(({ id, name, tasks }): Band[] => {
+  const groups = taskGroups(all, { now });
+  const tasksOf = new Map(groups.map((group) => [group.id, group.tasks]));
+  const bands = groups.flatMap(({ id, name, tasks }): Band[] => {
     const one = byId.get(id)!;
     const jobs = new Map(one.jobs.map((job) => [job.id, job]));
     const own = tasks.filter(({ jobId }) => {
       const job = jobs.get(jobId)!;
-      return !isShownBelow(job, byId.get(job.to ?? ''));
+      const to = job.to ?? '';
+      return !isShownBelow(job, byId.get(to), tasksOf.get(to) ?? []);
     });
     if (own.length === 0) return [];
     const stages: Band['stages'] = { wait: [], work: [], join: [], review: [], done: [] };
@@ -141,9 +153,9 @@ export function bandsOf(
     }
     const endOf = ({ ref }: Card) => jobs.get(ref.jobId)?.endedAt ?? 0;
     stages.done.sort((a, b) => endOf(b) - endOf(a));
-    const asks = open.filter(({ entry: { owner } }) => {
-      return owner === id || (byId.get(owner)?.role === 'worker' && byId.get(owner)?.parent === id);
-    }).length;
+    const isOfBand = ({ owner }: DeskEntry) =>
+      owner === id || (byId.get(owner)?.role === 'worker' && byId.get(owner)?.parent === id);
+    const asks = open.filter(({ entry }) => [entry, ...(entry.also ?? [])].some(isOfBand)).length;
     const spare = own.filter((task) => task.spare);
     return [{ ...tally(own), id, name, goal: one.plan?.goal, stages, spare, asks }];
   });

@@ -139,6 +139,12 @@ describe('TC-FACTORY-03 the bands', () => {
     expect(bands(all)[0]).toMatchObject({ asks: 1, asking: 1 });
   });
 
+  it('TC-FACTORY-24 counts a question asked by two projects for both', () => {
+    const all = ['a', 'b'].map((id) => one(id, { jobs: [job('1', { state: 'done' })] }));
+    const both = entry('q', { owner: 'a', also: [entry('r', { owner: 'b' })] });
+    expect(bands(all, [both]).map(({ asks }) => asks)).toEqual([1, 1]);
+  });
+
   it('shows the parts of a waiting plan, each once', () => {
     const plan = {
       planId: 'p',
@@ -173,6 +179,19 @@ describe('TC-FACTORY-04 the head and its projects', () => {
   it('does not hide a failure the project does not show', () => {
     const over = job('1', { state: 'done', startedAt: 6 });
     expect(ids([head({ state: 'failed', startedAt: 5 }), shop([over])])).toContain('head');
+  });
+
+  it('TC-FACTORY-23 does not take older open work of the project for what it was given now', () => {
+    for (const old of [job('1', { state: 'wait' }), job('1', { startedAt: 1 })])
+      expect(ids([head({ startedAt: 5 }), shop([old])])).toContain('head');
+  });
+
+  it('TC-FACTORY-23 keeps a failure when the project has made its own good', () => {
+    const jobs = [
+      job('1', { title: 'A', state: 'failed', startedAt: 6 }),
+      job('2', { title: 'A', state: 'done', startedAt: 7 }),
+    ];
+    expect(ids([head({ state: 'failed', startedAt: 5 }), shop(jobs)])).toContain('head');
   });
 
   it('counts only what it shows', () => {

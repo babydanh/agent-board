@@ -291,3 +291,17 @@ describe('TC-FACTORY-22 only who is known is named', () => {
     expect(html).toContain('placeholder="Nhắn Hải Ly"');
   });
 });
+
+describe('TC-FACTORY-25 beside the desk', () => {
+  it('leaves the room the desk takes', () => {
+    expect(draw([one('shop')], { beside: 432 }).html).toContain('margin-right:432px');
+    expect(draw([one('shop')]).html).not.toContain('margin-right');
+  });
+
+  it('says when the desk is cut off, and still shows what the wire knows', () => {
+    const { html } = draw([one('shop', { ask })], { entries: undefined, trouble: 'Bàn đã ngắt.' });
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Bàn đã ngắt.');
+    expect(html).toContain('Màu gì?');
+  });
+});

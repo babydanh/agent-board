@@ -143,9 +143,9 @@ const isGround = (view: CanvasPrefs['view']): view is Ground =>
 const NOTHING: readonly OrchestraDeskItem[] = [];
 
 /** Reads the queue itself: a word typed at the desk then draws the factory alone, not the shell. */
-function Factory({ desk, ...props }: FactoryPageProps & { desk: Desk }) {
+function Factory({ desk, loaded, ...props }: FactoryPageProps & { desk: Desk; loaded: boolean }) {
   const entries = useSyncExternalStore(desk.subscribe, desk.getEntries);
-  return <FactoryPage {...props} entries={props.readOnly ? undefined : entries} />;
+  return <FactoryPage {...props} entries={loaded && !props.readOnly ? entries : undefined} />;
 }
 
 /** What waits for the user, followed for as long as the app is open: its count is always shown. */
@@ -285,6 +285,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const roomForBoth = useMediaQuery(`(min-width: ${ROOM_FOR_BOTH}px)`);
   /** The tile looked for from the list of work. */
   const [finding, setFinding] = useState<Finding>();
+  const found = useRef<string>(undefined);
   const find = useCallback(({ at, since }: Task, under: string) => {
     // A closed branch has no tile to go to.
     setPrefs((old) =>
@@ -552,7 +553,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   if (openedPages !== freshPages) {
     setOpenedPages(freshPages);
     const room = window.innerWidth;
-    if (room >= NARROW_WINDOW && !onDesk) {
+    // It does not take away the box somebody writes in: the count says that something waits.
+    const writes = document.activeElement?.matches('.cv-fx-drawer input') ?? false;
+    if (room >= NARROW_WINDOW && !onDesk && !writes) {
       if (room < ROOM_FOR_BOTH) setConductor(null);
       setPart(null);
       setPrefs((old) => ({ ...old, desk: true, view: ground }));
@@ -900,6 +903,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                         <ClientContext value={conductorClient}>
                           <Factory
                             desk={deskState.desk}
+                            loaded={deskState.loaded}
+                            trouble={mayAct ? deskState.trouble : undefined}
+                            beside={deskBeside ? DESK_SPACE : undefined}
                             orchestras={orchestras}
                             only={chosenLeads}
                             onAnswer={mayAct ? openDesk : undefined}
@@ -951,6 +957,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                         : undefined
                                 }
                                 finding={finding}
+                                found={found}
                                 onFind={find}
                                 asked={mayAct ? asked : undefined}
                                 answering={

@@ -48,6 +48,10 @@ export interface FactoryPageProps {
   only?: ReadonlySet<string>;
   /** The queue of the desk; without it questions are read from the wire and have no button. */
   entries?: readonly DeskEntry[];
+  /** Why the queue of the desk does not come. */
+  trouble?: string;
+  /** The room the desk takes at the right while it is open. */
+  beside?: number;
   /** Opens the desk at this item. */
   onAnswer?: (id: string) => void;
   /** The open part. */
@@ -119,7 +123,8 @@ function Machines({ orchestras }: { orchestras: readonly Orchestra[] }) {
 }
 
 export function FactoryPage(props: FactoryPageProps) {
-  const { orchestras, only, entries, opened, onOpenPart, onSession, readOnly } = props;
+  const { orchestras, only, entries, trouble, beside, opened, onOpenPart, onSession, readOnly } =
+    props;
   const now = useNow();
   const root = useRef<HTMLDivElement>(null);
   const onAnswer = entries && !readOnly ? props.onAnswer : undefined;
@@ -146,8 +151,19 @@ export function FactoryPage(props: FactoryPageProps) {
   };
   return (
     // Takes the focus of a press beside the cards, so that Escape still closes the part.
-    <div className="cv-fx" ref={root} tabIndex={-1} onKeyDown={leave}>
+    <div
+      className="cv-fx"
+      ref={root}
+      tabIndex={-1}
+      style={beside === undefined ? undefined : { marginRight: beside }}
+      onKeyDown={leave}
+    >
       <div className="cv-fx-scroll" data-covered={detail !== undefined}>
+        {trouble && (
+          <p className="cv-fx-trouble" role="alert">
+            {trouble}
+          </p>
+        )}
         <FactoryQuestions questions={questions} now={now} onAnswer={onAnswer} />
         {shown.length === 0 && (
           <p className="cv-fx-none">
