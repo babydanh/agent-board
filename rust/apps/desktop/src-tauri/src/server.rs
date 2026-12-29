@@ -236,10 +236,10 @@ async fn start(app: &AppHandle) -> Result<Running, String> {
     Ok(server)
 }
 
-/// A notification of Windows, unless the user has the window in front.
+/// A notification of Windows; most are left out while the user has the window in front.
 fn tell(app: &AppHandle, notice: Notice) {
     let window = app.get_webview_window(MAIN_WINDOW);
-    if window.is_some_and(|window| is_in_front(&window)) {
+    if !notice.in_front && window.is_some_and(|window| is_in_front(&window)) {
         return;
     }
     let notification = app.notification().builder();

@@ -23,6 +23,6 @@ Files: `rust/crates/pa-server/src/orchestra/machines/**`, `rust/crates/pa-orches
 
 Files: `rust/apps/desktop/src-tauri/src/{waiting,server}.rs`, `rust/crates/pa-orchestra/src/conductor/**`.
 
-- [ ] 3.1 TC-NEWS-01, 02: what is over is told, a question left for two minutes is told again. Check: `cargo test waiting` in `src-tauri`
+- [x] 3.1 TC-NEWS-01, 02: what is over is told, a question left for two minutes is told again. Check: `cargo test waiting` in `src-tauri`
 - [x] 3.2 TC-CLEAR-01, 02: notes and a new session instead of compacting. Check: `cargo test -p pa-orchestra --lib mid_work`
 - [ ] 3.3 Merge 1 and 2, check once, package, tell the user, install
