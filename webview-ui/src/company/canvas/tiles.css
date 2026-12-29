@@ -528,6 +528,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* How far and how many wait is never cut off. */
+.cv-tile-what .cv-parted {
+  white-space: normal;
+}
+/* Zoomed out, what moves and what waits is still read. */
+.board-canvas[data-tiny='true'] .cv-tile-what summary small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 26px;
+  white-space: normal;
+}
 /* Parts that wait for one thing: it is said once, and they open below it. */
 .cv-held > summary {
   display: flex;
@@ -581,6 +593,9 @@
 }
 .cv-quiet {
   color: var(--color-text-secondary);
+}
+.cv-ran {
+  white-space: nowrap;
 }
 .cv-quiet::before {
   content: '◦ ';

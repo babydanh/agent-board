@@ -5,8 +5,16 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
 import { addedSince, markSeen } from '../src/company/canvas/added.js';
 import { conductorItem } from '../src/company/canvas/canvasModel.js';
+import { LeadCard } from '../src/company/canvas/LeadCard.js';
 import { TaskPanel } from '../src/company/canvas/TaskPanel.js';
-import { givenTo, headWords, heldBy, taskGroups, unplaced } from '../src/company/canvas/tasks.js';
+import {
+  givenTo,
+  headWords,
+  heldBy,
+  progressWords,
+  taskGroups,
+  unplaced,
+} from '../src/company/canvas/tasks.js';
 import { Tile } from '../src/company/canvas/Tile.js';
 import { ClientContext } from '../src/orchestra/hooks.js';
 import { Panel } from '../src/orchestra/Panel.js';
@@ -283,5 +291,31 @@ describe('TC-TALLY-09 the same on every card and in the talk', () => {
       ),
     );
     expect(html).toContain('aria-label="Việc a, chờ"');
+  });
+});
+
+describe('TC-TALLY-10 the small card of a narrow window', () => {
+  const jobs = [
+    job('a', { state: 'done' }),
+    job('b'),
+    job('c', { state: 'wait' }),
+    job('d', { state: 'wait' }),
+  ];
+  const card = (progress?: string) =>
+    renderToStaticMarkup(
+      createElement(LeadCard, {
+        face: conductorItem(film(jobs), null).face,
+        progress,
+        box: { x: 0, y: 0, width: 184, height: 112 },
+        readOnly: true,
+        onOpen: noop,
+        onHalt: noop,
+      }),
+    );
+
+  it('says how far it is and what runs and waits', () => {
+    const [group] = taskGroups([film(jobs)]);
+    expect(card(progressWords(group))).toContain('1/4 · 1 chạy · 2 chờ');
+    expect(card()).toContain('1 con đang chạy');
   });
 });

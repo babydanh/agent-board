@@ -619,7 +619,7 @@ function Parted({ tasks, onFind }: { tasks: readonly Task[]; onFind?: (task: Tas
     ? `${most.tasks.length} ${most.words}`
     : tasks.find(({ state }) => state === 'wait')?.hold?.words;
   const line = (
-    <span>
+    <span className="cv-parted">
       <b>
         {whole.done}/{whole.total} việc
       </b>

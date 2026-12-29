@@ -284,6 +284,12 @@ export function headWords({ running, asking, waiting, failed, added }: Tally): s
     .join(' · ');
 }
 
+/** For a card with room for one short line: how far, what runs, what waits. */
+export function progressWords(whole: Tally): string {
+  const moves = headWords({ ...whole, asking: 0, failed: 0 });
+  return [`${whole.done}/${whole.total}`, moves].filter(Boolean).join(' · ');
+}
+
 /** The list with parts that wait for one thing put together, where the first of them stood. */
 export function heldBy(tasks: readonly Task[]): (Task | Held)[] {
   const groups = new Map<string, Held>();

@@ -58,7 +58,7 @@ import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useFlow, useMotion } from './motion.js';
 import { atRest } from './roles.js';
-import { givenTo, type Task, taskGroups, timingOf } from './tasks.js';
+import { givenTo, progressWords, tally, type Task, taskGroups, timingOf } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -354,6 +354,8 @@ function faceMenu(
   if (subject.kind === 'conductor' || subject.kind === 'job') return null;
   return menuSubjectOf(subject, state, nodes, cloud);
 }
+
+const progressOf = (tasks: readonly Task[] | undefined) => tasks && progressWords(tally(tasks));
 
 export function BoardCanvas(props: BoardCanvasProps) {
   const { groups, unfolded, targetPath, onCamera } = props;
@@ -734,6 +736,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         <LeadCard
           key={item.key}
           face={item.face}
+          progress={progressOf(tasks.get(subject.id))}
           box={box}
           readOnly={props.readOnly}
           onOpen={openFace}

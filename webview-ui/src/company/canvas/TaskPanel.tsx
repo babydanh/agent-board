@@ -69,7 +69,7 @@ function Row({ task, group, onFind, onForget, onDrop }: RowProps) {
         <b>{title}</b>
         <small>
           {task.machine !== undefined && <Place machine={task.machine || undefined} />} {note}
-          {ran && ` · ${ran}`}
+          {ran && <span className="cv-ran"> · {ran}</span>}
           {quiet && <i className="cv-quiet">{quiet}</i>}
           {twins && <i className="cv-twins">trùng {twins}</i>}
         </small>
