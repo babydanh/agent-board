@@ -27,7 +27,7 @@ export interface Opening {
 }
 
 function CardButton({ card, opened, onOpen }: { card: Card } & Opening) {
-  const { key, ref, task, planned } = card;
+  const { key, ref, task, note, planned } = card;
   const { state, ran, quiet, twins, total, done, machine } = task;
   const isOpen = key === opened;
   return (
@@ -45,7 +45,7 @@ function CardButton({ card, opened, onOpen }: { card: Card } & Opening) {
         <small>
           {(state === 'ask' || state === 'failed') && <i>{wordsOf(state)}</i>}
           {machine !== undefined && <Place machine={machine || undefined} />}{' '}
-          {planned ? 'chờ bạn duyệt' : task.note}
+          {planned ? 'chờ bạn duyệt' : note}
           {ran && ` · ${ran}`}
           {quiet && ` · ${quiet}`}
           {twins && ` · trùng ${twins}`}

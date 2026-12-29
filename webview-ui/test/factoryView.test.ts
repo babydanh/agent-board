@@ -237,13 +237,13 @@ describe('TC-FACTORY-13 the drawer', () => {
     const html = drawer({ state: 'ask' }, more);
     expect(html).toContain('Câu a?');
     expect(html).toContain('Trả lời');
-    expect(html).toContain('Nhắn cho thợ');
+    expect(html).toContain('Nhắn shop về việc này');
     expect(html).toContain('Mở phiên');
   });
 
   it('has no box on a link that only reads', () => {
     const html = drawer({}, { readOnly: true, entries: undefined });
-    expect(html).not.toContain('Nhắn cho thợ');
+    expect(html).not.toContain('Nhắn shop về việc này');
     expect(html).toContain('Mở phiên');
   });
 
@@ -270,5 +270,24 @@ describe('TC-FACTORY-14 what it costs', () => {
       const url = new URL(`../src/company/canvas/${file}.tsx`, import.meta.url);
       expect(readFileSync(url, 'utf8'), file).not.toMatch(/openLog|Terminal|SessionFace/);
     }
+  });
+});
+
+describe('TC-FACTORY-22 only who is known is named', () => {
+  const worker = one('w1', { name: 'Hải Ly', role: 'worker', parent: 'shop' });
+
+  it('a part nobody was given yet says why it waits, and no name', () => {
+    const waits = { state: 'wait' as const, waits: 'chờ máy rảnh' };
+    const loose = draw([one('shop', { jobs: [job('1', waits)] })]).html;
+    expect(column(loose, 'wait')).toMatch(/<small>\s*chờ máy rảnh<\/small>/);
+    const given = draw([one('shop', { jobs: [job('1', { ...waits, to: 'w1' })] }), worker]).html;
+    expect(column(given, 'wait')).toContain('Hải Ly · chờ máy rảnh');
+  });
+
+  it('the box says whom it writes to', () => {
+    expect(drawer({ state: 'wait' })).toContain('placeholder="Nhắn shop về việc này"');
+    const open = { opened: { id: 'shop', jobId: '1' } };
+    const { html } = draw([one('shop', { jobs: [job('1', { to: 'w1' })] }), worker], open);
+    expect(html).toContain('placeholder="Nhắn Hải Ly"');
   });
 });

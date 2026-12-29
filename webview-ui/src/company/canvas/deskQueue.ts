@@ -217,6 +217,7 @@ export class Desk {
   }
 
   readonly getState = (): DeskState => this.state;
+  readonly getEntries = (): readonly DeskEntry[] => this.state.entries;
   readonly getCount = (): number => deskCount(this.state.entries);
   /** Who waits, as one text: it changes only with them, so the canvas is not drawn for less. */
   readonly getAsked = (): string =>

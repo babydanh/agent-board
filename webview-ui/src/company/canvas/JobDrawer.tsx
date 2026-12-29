@@ -251,12 +251,12 @@ function Asked({ detail: { question, job }, onAnswer }: Pick<Props, 'detail' | '
 }
 
 /** To its worker, else to the conductor about this part. What is typed is kept while it is closed. */
-function SayBox({ detail: { ref, worker } }: Pick<Props, 'detail'>) {
+function SayBox({ detail: { ref, worker, project } }: Pick<Props, 'detail'>) {
   const client = useClient();
   const id = worker?.id ?? ref.id;
   const jobId = worker ? undefined : ref.jobId;
   const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
-  const label = 'Nhắn cho thợ';
+  const label = worker ? `Nhắn ${worker.name}` : `Nhắn ${project} về việc này`;
   return (
     <form
       onSubmit={(event) => {

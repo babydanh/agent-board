@@ -513,3 +513,12 @@
     flex: 1;
   }
 }
+
+/* The bar above is low on a wide window. */
+@media (min-width: 900px) {
+  .cv-top[data-canvas='true'] .cv-new {
+    min-height: 26px;
+    border-radius: 7px;
+    font-size: 13px;
+  }
+}

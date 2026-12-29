@@ -33,6 +33,8 @@ export interface Card {
   key: string;
   ref: PartRef;
   task: Task;
+  /** Who has it, why it waits or how it ended; nobody is named before it was given to somebody. */
+  note: string;
   /** The plan it belongs to waits for the user. */
   planned: boolean;
 }
@@ -131,8 +133,11 @@ export function bandsOf(
     for (const task of own) {
       if (task.spare) continue;
       const ref = { id, jobId: task.jobId };
-      const planned = isPlanned(one, jobs.get(task.jobId)!);
-      stages[stageOf(task)].push({ key: partKey(ref), ref, task, planned });
+      const job = jobs.get(task.jobId)!;
+      const planned = isPlanned(one, job);
+      const nobody = task.state === 'wait' && !byId.has(job.to ?? '');
+      const note = nobody ? task.note.replace(`${task.who} · `, '') : task.note;
+      stages[stageOf(task)].push({ key: partKey(ref), ref, task, note, planned });
     }
     const endOf = ({ ref }: Card) => jobs.get(ref.jobId)?.endedAt ?? 0;
     stages.done.sort((a, b) => endOf(b) - endOf(a));
