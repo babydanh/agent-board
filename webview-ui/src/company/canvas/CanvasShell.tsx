@@ -81,6 +81,8 @@ import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
 import { DeskPage } from './DeskPage.js';
 import { Desk } from './deskQueue.js';
+import { type PartRef } from './factory.js';
+import { FactoryPage, type FactoryPageProps } from './FactoryPage.js';
 import { keyUnderDesk, leavesDesk } from './leaveDesk.js';
 import { MoveIn } from './MoveIn.js';
 import { useNews } from './news.js';
@@ -133,10 +135,18 @@ function useAwake() {
   return { awake, note };
 }
 
-/** The whole-page desk covers the canvas and its panes; every other view shows them. */
-const withoutDesk = (view: CanvasPrefs['view']) => (view === 'desk' ? 'canvas' : view);
+/** What the desk opens over and leaves behind: the first screen, or the terminals. */
+type Ground = 'factory' | 'canvas';
+const isGround = (view: CanvasPrefs['view']): view is Ground =>
+  view === 'factory' || view === 'canvas';
 
 const NOTHING: readonly OrchestraDeskItem[] = [];
+
+/** Reads the queue itself: a word typed at the desk then draws the factory alone, not the shell. */
+function Factory({ desk, loaded, ...props }: FactoryPageProps & { desk: Desk; loaded: boolean }) {
+  const entries = useSyncExternalStore(desk.subscribe, desk.getEntries);
+  return <FactoryPage {...props} entries={loaded && !props.readOnly ? entries : undefined} />;
+}
 
 /** What waits for the user, followed for as long as the app is open: its count is always shown. */
 function useDesk(client: OrchestraClient, orchestras: readonly Orchestra[], wanted: boolean) {
@@ -162,7 +172,8 @@ function useDesk(client: OrchestraClient, orchestras: readonly Orchestra[], want
   const asked = useSyncExternalStore(desk.subscribe, desk.getAsked);
   const shown = useSyncExternalStore(desk.subscribe, desk.getShown);
   const fresh = useSyncExternalStore(desk.subscribe, desk.getFresh);
-  return { state: { desk, loaded: items !== undefined, trouble }, waits, asked, shown, fresh };
+  const state = { desk, loaded: items !== undefined, trouble };
+  return { state, waits, asked, shown, fresh };
 }
 
 /** The cards each item may stand on: the part, whose it is, and the project above it. */
@@ -228,8 +239,10 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     const kept = readCanvasPrefs();
     // With room for it the desk opens on the canvas; the page of its own is asked for each time.
     const fits = kept.view === 'desk' && window.innerWidth >= NARROW_WINDOW;
-    return fits ? { ...kept, view: 'canvas', desk: true } : kept;
+    return fits ? { ...kept, view: 'factory', desk: true } : kept;
   });
+  const [ground, setGround] = useState<Ground>(isGround(prefs.view) ? prefs.view : 'factory');
+  if (isGround(prefs.view) && prefs.view !== ground) setGround(prefs.view);
   useEffect(() => writeCanvasPrefs(prefs), [prefs]);
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
@@ -247,6 +260,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     setConductor(null);
     setPrefs((old) => ({ ...old, panel: false }));
   };
+  /** The part that is open in the factory's drawer. */
+  const [part, setPart] = useState<PartRef | null>(null);
   const [why, setWhy] = useState<PlanReasons | null>(null);
   // A shared link only looks: it has no desk and no trace.
   const mayAct =
@@ -270,6 +285,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const roomForBoth = useMediaQuery(`(min-width: ${ROOM_FOR_BOTH}px)`);
   /** The tile looked for from the list of work. */
   const [finding, setFinding] = useState<Finding>();
+  const found = useRef<string>(undefined);
   const find = useCallback(({ at, since }: Task, under: string) => {
     // A closed branch has no tile to go to.
     setPrefs((old) =>
@@ -338,16 +354,21 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   useEffect(() => {
     latest.current = shell;
   });
-  const openConductor = useCallback((target: ConductorTarget) => {
-    latest.current.closeDrawer();
-    setConductor(target);
-    setPrefs((old) => ({
-      ...old,
-      panel: true,
-      view: withoutDesk(old.view),
-      desk: old.desk && window.innerWidth >= ROOM_FOR_BOTH,
-    }));
-  }, []);
+  const openConductor = useCallback(
+    (target: ConductorTarget) => {
+      latest.current.closeDrawer();
+      setConductor(target);
+      setPart(null);
+      setPrefs((old) => ({
+        ...old,
+        panel: true,
+        // The whole-page desk covers the panes; every other view shows them.
+        view: old.view === 'desk' ? ground : old.view,
+        desk: old.desk && window.innerWidth >= ROOM_FOR_BOTH,
+      }));
+    },
+    [ground],
+  );
   const openFace = useCallback(
     (face: CanvasFace) => {
       const { subject: target } = face;
@@ -456,6 +477,10 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     waiting[(waiting.findIndex((face) => face.selected) + 1) % Math.max(1, waiting.length)];
   // Waiting, but no question of a conductor: not answered at the desk.
   const elsewhere = waiting.find((face) => face.subject.kind !== 'conductor');
+  /** Sessions of the user's own: neither the factory nor the desk knows of them. */
+  const ownWaiting = waiting.filter(
+    ({ subject: { kind } }) => kind !== 'conductor' && kind !== 'job',
+  );
 
   const jobCards = useMemo(() => {
     const open =
@@ -481,8 +506,10 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const boardPage = activePage === 'board' || activePage === 'ledger';
   const onDesk = activePage === 'board' && prefs.view === 'desk' && mayAct;
   const onWall = activePage === 'board' && prefs.view === 'text' && available;
+  const onFactory = activePage === 'board' && prefs.view === 'factory' && available;
   // The canvas until it is known that there are conductors.
-  const onCanvas = activePage === 'board' && prefs.view !== 'kanban' && !onWall && !onDesk;
+  const onCanvas =
+    activePage === 'board' && prefs.view !== 'kanban' && !onWall && !onDesk && !onFactory;
   // The Board's own keys for the list and the files. Heard first: open out of sight, it stays open.
   useEffect(() => {
     if (!onDesk) return;
@@ -491,15 +518,15 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       const id = findShortcutId(event, { typing: isTypingTarget(target), groups: ['board'] });
       const under = keyUnderDesk(id, latest.current);
       if (!under) return;
-      setPrefs((old) => ({ ...old, view: 'canvas' }));
+      setPrefs((old) => ({ ...old, view: ground }));
       if (under === 'opens') return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     window.addEventListener('keydown', press, true);
     return () => window.removeEventListener('keydown', press, true);
-  }, [onDesk]);
-  const deskBeside = onCanvas && prefs.desk && wide && mayAct;
+  }, [onDesk, ground]);
+  const deskBeside = (onCanvas || onFactory) && prefs.desk && wide && mayAct;
   const showChild = useCallback(
     (id: string, jobId: string) => {
       setPrefs((old) => ({ ...old, view: 'canvas' }));
@@ -513,21 +540,25 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       if (id !== undefined) deskState.desk.show(id);
       const room = window.innerWidth;
       findAsker();
+      setPart(null);
       if (room >= NARROW_WINDOW && room < ROOM_FOR_BOTH) setConductor(null);
       setPrefs((old) =>
-        room >= NARROW_WINDOW ? { ...old, desk: true, view: 'canvas' } : { ...old, view: 'desk' },
+        room >= NARROW_WINDOW ? { ...old, desk: true, view: ground } : { ...old, view: 'desk' },
       );
     },
-    [deskState.desk, findAsker],
+    [deskState.desk, findAsker, ground],
   );
   // A page that has just been made opens by itself: beside the canvas, which keeps the keyboard.
   const [openedPages, setOpenedPages] = useState(0);
   if (openedPages !== freshPages) {
     setOpenedPages(freshPages);
     const room = window.innerWidth;
-    if (room >= NARROW_WINDOW && !onDesk) {
+    // It does not take away the box somebody writes in: the count says that something waits.
+    const writes = document.activeElement?.matches('.cv-fx-drawer input') ?? false;
+    if (room >= NARROW_WINDOW && !onDesk && !writes) {
       if (room < ROOM_FOR_BOTH) setConductor(null);
-      setPrefs((old) => ({ ...old, desk: true, view: 'canvas' }));
+      setPart(null);
+      setPrefs((old) => ({ ...old, desk: true, view: ground }));
     }
   }
   // Beside the canvas it goes with the last answer; opened by hand with nothing there, it stays.
@@ -542,6 +573,18 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     if (view !== 'desk') setPrefs((old) => ({ ...old, view }));
     else if (deskBeside) setPrefs((old) => ({ ...old, desk: false }));
     else openDesk();
+  };
+  /** A part and what the desk shows stand at the same place: one at a time. */
+  const openPart = useCallback((ref: PartRef | null) => {
+    setPart(ref);
+    if (ref === null) return;
+    setConductor(null);
+    setPrefs((old) => ({ ...old, desk: false }));
+  }, []);
+  const showSession = (task: Task, under: string) => {
+    setPart(null);
+    setPrefs((old) => ({ ...old, view: 'canvas' }));
+    find(task, under);
   };
   /** Whose trace is shown; without an id, everybody's. */
   const [traced, setTraced] = useState<string>();
@@ -574,6 +617,13 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const ordered = useMemo(() => leadFirst(ledFirst(groups), awaited), [groups, awaited]);
   const chosenSession =
     selectedSessionId !== null || selectedPaneId !== null || shell.cloudTarget !== undefined;
+  /** The project chosen in the bar, as the conductors that stand in it. */
+  const chosenLeads = useMemo(() => {
+    if (project === null) return undefined;
+    const subjects = groups.flatMap((group) => facesIn(group.items)).map((face) => face.subject);
+    return new Set(subjects.flatMap((one) => (one.kind === 'conductor' ? [one.id] : [])));
+  }, [groups, project]);
+  const giveTo = headId ?? orchestras.find((one) => one.role !== 'worker')?.id;
   const spokenTo =
     fullBox || chosenSession || !available || conductorClient.getState().readOnly
       ? undefined
@@ -651,7 +701,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       {...deskState}
       orchestras={orchestras}
       beside={deskBeside}
-      onFind={findAsker}
+      // The factory has no tiles to go to.
+      onFind={onFactory ? undefined : findAsker}
       onBeside={
         wide
           ? () => {
@@ -659,14 +710,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               setPrefs((old) => ({
                 ...old,
                 desk: onDesk,
-                view: onDesk ? 'canvas' : 'desk',
+                view: onDesk ? ground : 'desk',
               }));
             }
           : undefined
       }
-      onClose={() =>
-        setPrefs((old) => ({ ...old, desk: false, view: onDesk ? 'canvas' : old.view }))
-      }
+      onClose={() => setPrefs((old) => ({ ...old, desk: false, view: onDesk ? ground : old.view }))}
       onElsewhere={
         elsewhere && onDesk
           ? () => {
@@ -707,7 +756,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               {/* The page of all children and the tree have their own bar. */}
               <header
                 className="cv-top"
-                data-canvas={onCanvas}
+                data-canvas={onCanvas || onFactory}
                 hidden={onWall || shell.ledgerShown}
               >
                 {onCanvas && (
@@ -737,8 +786,19 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                       </option>
                     ))}
                 </select>
-                <span className="cv-count">{working} đang chạy</span>
-                {(nextWaiting !== undefined || waits > 0) && (
+                {/* The factory says both itself, in words. */}
+                {!onFactory && <span className="cv-count">{working} đang chạy</span>}
+                {onFactory && ownWaiting.length > 0 && (
+                  <button
+                    type="button"
+                    className="cv-next"
+                    aria-label={`${ownWaiting.length} phiên riêng chờ bạn, mở phiên đầu`}
+                    onClick={() => openFace(ownWaiting[0])}
+                  >
+                    {ownWaiting.length} <span>phiên riêng chờ bạn</span>
+                  </button>
+                )}
+                {!onFactory && (nextWaiting !== undefined || waits > 0) && (
                   <button
                     type="button"
                     className="cv-next"
@@ -754,20 +814,31 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                 )}
                 <span className="min-w-0 flex-1" />
                 {onCanvas && <span ref={setZoomSlot} />}
-                {available && !conductorClient.getState().readOnly && (
-                  <>
-                    <button type="button" className="cv-tidy" onClick={() => setDialog('tidy')}>
-                      Dọn
-                    </button>
-                    <button
-                      type="button"
-                      className="cv-new"
-                      aria-label="Phiên mới"
-                      onClick={() => setDialog('new')}
-                    >
-                      + <span>Phiên mới</span>
-                    </button>
-                  </>
+                {onFactory && mayAct && giveTo !== undefined ? (
+                  <button
+                    type="button"
+                    className="cv-new"
+                    onClick={() => openConductor({ id: giveTo })}
+                  >
+                    Giao việc
+                  </button>
+                ) : (
+                  available &&
+                  !conductorClient.getState().readOnly && (
+                    <>
+                      <button type="button" className="cv-tidy" onClick={() => setDialog('tidy')}>
+                        Dọn
+                      </button>
+                      <button
+                        type="button"
+                        className="cv-new"
+                        aria-label="Phiên mới"
+                        onClick={() => setDialog('new')}
+                      >
+                        + <span>Phiên mới</span>
+                      </button>
+                    </>
+                  )
                 )}
                 <BoardTopBar
                   chatInMenu={available}
@@ -812,9 +883,11 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     />
                   )}
                   {/* On the canvas the faces themselves are this row. */}
-                  {sidebar === 'rail' && !onCanvas && !onWall && !shell.ledgerShown && (
-                    <ShellRail shell={shell} />
-                  )}
+                  {sidebar === 'rail' &&
+                    !onCanvas &&
+                    !onFactory &&
+                    !onWall &&
+                    !shell.ledgerShown && <ShellRail shell={shell} />}
                   {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
                     <ShellSidebar client={client} shell={shell} presentation={sidebar} />
                   )}
@@ -825,6 +898,25 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                         orchestras={orchestras}
                         onShow={showChild}
                       />
+                    ) : onFactory ? (
+                      <RouteProvider client={mayAct ? conductorClient : null}>
+                        <ClientContext value={conductorClient}>
+                          <Factory
+                            desk={deskState.desk}
+                            loaded={deskState.loaded}
+                            trouble={mayAct ? deskState.trouble : undefined}
+                            beside={deskBeside ? DESK_SPACE : undefined}
+                            orchestras={orchestras}
+                            only={chosenLeads}
+                            onAnswer={mayAct ? openDesk : undefined}
+                            opened={part}
+                            onOpenPart={openPart}
+                            onSession={showSession}
+                            readOnly={!mayAct}
+                          />
+                        </ClientContext>
+                        {deskBeside && deskPage}
+                      </RouteProvider>
                     ) : onCanvas ? (
                       <>
                         <RouteProvider
@@ -865,6 +957,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                         : undefined
                                 }
                                 finding={finding}
+                                found={found}
                                 onFind={find}
                                 asked={mayAct ? asked : undefined}
                                 answering={

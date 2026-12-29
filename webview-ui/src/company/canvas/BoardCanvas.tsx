@@ -5,6 +5,7 @@
 
 import {
   type CSSProperties,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -31,11 +32,19 @@ import { useNow } from '../useNow.js';
 import { useAdded } from './added.js';
 import { BandHead } from './BandHead.js';
 import {
+  type Drawn,
+  gateKey,
+  inOrder,
+  layoutItems,
+  type RestedRow,
+  sizeOf,
+  wireHues,
+} from './canvasItems.js';
+import {
   type Box,
   type CanvasEdge,
   isDrawn,
   layoutCanvas,
-  type LayoutItem,
   PHONE_ZOOM,
   projectKey,
 } from './canvasLayout.js';
@@ -44,6 +53,7 @@ import {
   type CanvasGroup,
   type CanvasItem,
   type CanvasWork,
+  conductorFaceId,
   faceLook,
   facesIn,
   LIGHT_ABOVE,
@@ -55,8 +65,10 @@ import { type ChildAction, ChildCard } from './ChildCard.js';
 import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
+import { useLit } from './lit.js';
 import { HOME_NAME } from './machines.js';
-import { useFlow, useMotion } from './motion.js';
+import { useMotion } from './motion.js';
+import { RestRow } from './RestRow.js';
 import { atRest } from './roles.js';
 import { givenTo, progressWords, tally, type Task, taskGroups, timingOf } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
@@ -75,6 +87,7 @@ import {
   wideBox,
 } from './tileLayout.js';
 import { followedKeys, wallCards } from './wallCards.js';
+import { type DrawnWire, Wires } from './Wires.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
@@ -129,6 +142,8 @@ export interface BoardCanvasProps {
   answering?: { id: string; round: number };
   /** The tile the user looks for from the list of work; another `round` goes there again. */
   finding?: Finding;
+  /** The press that was answered last, kept while the canvas is away. */
+  found: RefObject<string | undefined>;
   /** A piece of work was pressed in the tile of who gave it. */
   onFind?: (task: Task, under: string) => void;
   /** Opens an item at the desk. */
@@ -158,39 +173,30 @@ export interface BoardCanvasProps {
   orchestras: readonly Orchestra[];
 }
 
-function sizeOf(item: CanvasItem, depth: number): LayoutItem['size'] {
-  if (item.kind === 'work') return 'work';
-  if (item.face.subject.kind === 'conductor') return 'lead';
-  const { job } = item.face;
-  const state = job?.state;
-  if (state === 'ask' || state === 'failed' || job?.consent !== undefined) return 'ask';
-  if (state !== undefined) return state === 'run' ? 'live' : 'child';
-  return depth === 0 ? 'face' : 'sub';
-}
-
-const gateKey = (key: string) => `${key}:gate`;
-
-const toLayout = (item: CanvasItem, resting: ReadonlySet<string>, depth = 0): LayoutItem => ({
-  key: item.key,
-  size: sizeOf(item, depth),
-  children: item.children.map((child) => toLayout(child, resting, depth + 1)),
-  ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
-  ...(item.kind === 'face' && item.after !== undefined ? { after: item.after } : {}),
-  ...(item.kind === 'face' && item.face.peer !== undefined ? { peer: true } : {}),
-  ...(item.kind === 'face' &&
-  item.face.subject.kind === 'conductor' &&
-  resting.has(item.face.subject.id)
-    ? { rests: true }
-    : {}),
-  // The head of all changes no code: it has nothing to check and merge.
-  ...(sizeOf(item, depth) === 'lead' && !(item.kind === 'face' && item.face.head)
-    ? { gate: gateKey(item.key) }
-    : {}),
-});
-
-/** Every item, a parent before its children, which is also the order Tab goes. */
-const flat = (items: readonly CanvasItem[], depth = 0): { item: CanvasItem; depth: number }[] =>
+/** Every item, a parent before its children. */
+const flat = (items: readonly CanvasItem[], depth = 0): Drawn[] =>
   items.flatMap((item) => [{ item, depth }, ...flat(item.children, depth + 1)]);
+
+/** How long a tile the keyboard left still stays: it does not fold under the press that left it. */
+const LINGER_MS = 400;
+
+/** The tiles in use, of those that could fold: the one with the keyboard and the one it was in a
+ * moment ago, and those `held` for another reason. */
+function useKept(
+  foldable: ReadonlySet<string>,
+  focused: string | null,
+  held: readonly (string | null | undefined)[],
+): ReadonlySet<string> {
+  const [left, setLeft] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLeft(focused), LINGER_MS);
+    return () => window.clearTimeout(timer);
+  }, [focused]);
+  const kept = [...foldable].filter((key) => key === focused || key === left || held.includes(key));
+  // The same tiles are the same set, or the whole layout would be made again.
+  const names = JSON.stringify(kept);
+  return useMemo(() => new Set(JSON.parse(names) as string[]), [names]);
+}
 
 function workMenu({ subject, id }: CanvasWork): AgentMenuSubject {
   switch (subject.kind) {
@@ -363,14 +369,32 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const width0 = useSyncExternalStore(watchWindow, () => window.innerWidth);
   const narrow = width0 < NARROW_WINDOW;
   const { moved } = props;
+  const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
+  const chosen = items.find(({ item }) => item.kind === 'face' && item.face.selected)?.item.key;
+  const [focused, setFocused] = useState<string | null>(null);
+  const [live, setLive] = useState<string | null>(null);
+  /** The tile that fills the window. */
+  const [wide, setWide] = useState<string | null>(null);
+  const resting = useMemo(
+    () => new Set(props.orchestras.filter(atRest).map((one) => one.id)),
+    [props.orchestras],
+  );
+  const foldable = useMemo(() => new Set([...resting].map((id) => conductorFaceId(id))), [resting]);
+  const { asked, answering, finding } = props;
+  const kept = useKept(foldable, focused, [
+    chosen,
+    wide,
+    finding?.key,
+    finding?.under,
+    ...(asked ?? []).flatMap((one) => one.keys),
+  ]);
   // On a wide window terminals; on a phone the small cards, one under another.
   const base = useMemo<TileLayout>(() => {
-    const resting = new Set(props.orchestras.filter(atRest).map((one) => one.id));
     const drawn = groups.map((group) => ({
       id: group.id,
       // Beside terminals a row of small faces says nothing: they wait behind the button above.
       strip: (narrow ? group.resting.length : 0) + group.moreWork > 0,
-      items: group.items.map((item) => toLayout(item, resting)),
+      items: layoutItems(group.items, { resting, unfolded, kept }),
     }));
     return narrow
       ? {
@@ -382,16 +406,14 @@ export function BoardCanvas(props: BoardCanvasProps) {
           corner: { x: 0, y: 0 },
         }
       : layoutTiles(drawn, moved);
-  }, [groups, narrow, moved, props.orchestras]);
+  }, [groups, narrow, moved, resting, unfolded, kept]);
   /** What the pointer holds and how far it took it. */
   const [dragged, setDragged] = useState<{ key: string; shift: Shift } | null>(null);
   const layout = useMemo(
     () => (dragged === null ? base : moveTiles(base, { [dragged.key]: dragged.shift })),
     [base, dragged],
   );
-  const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
   const world = useRef<HTMLDivElement>(null);
-  useFlow(world);
   // A card moves out of the one a wire brings it from.
   const parents = useMemo(
     () => new Map(layout.edges.map((edge) => [edge.to, edge.from])),
@@ -430,6 +452,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
         ),
       ),
     [groups],
+  );
+
+  const wireHue = useMemo(
+    () =>
+      wireHues(
+        groups.flatMap((group) => group.items),
+        narrow,
+      ),
+    [groups, narrow],
   );
 
   // Kept while the picture moves, or every card would be drawn again at each step.
@@ -553,7 +584,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
 
   // An agent chosen here or anywhere else is brought into sight, once per choice, without a jump
   // when it already is.
-  const chosen = items.find(({ item }) => item.kind === 'face' && item.face.selected)?.item.key;
   const chosenBox = chosen === undefined ? undefined : layout.items.get(chosen);
   const { width, height } = camera.size;
   // Before the first fit the camera is nowhere yet.
@@ -573,7 +603,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
   }, [chosen, width, height, placed]);
 
   // The item of the desk that stands on each card; a card with several opens the first.
-  const { asked, answering } = props;
   const askedOn = useMemo(() => {
     const on = new Map<string, string>();
     const at = new Map<string, string>();
@@ -602,12 +631,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
   }, [asker, answering?.id, answering?.round, width === 0, placed]);
 
   // Pressed in the list: its tile comes into sight as soon as it is drawn.
-  const { finding } = props;
   const foundKey = finding && (layout.items.has(finding.key) ? finding.key : finding.under);
   const foundBox = foundKey === undefined ? undefined : layout.items.get(foundKey);
   const isThere = foundBox !== undefined;
   useEffect(() => {
-    if (foundBox === undefined || width === 0 || !placed) return;
+    if (finding === undefined || foundBox === undefined || width === 0 || !placed) return;
+    // The canvas may have been away since: what was brought into sight is not sought again.
+    const press = `${finding.round}:${foundKey}`;
+    if (props.found.current === press) return;
+    props.found.current = press;
     const was = places.current.moved[foundKey!];
     if (was?.folded) onMoved({ ...places.current.moved, [foundKey!]: { ...was, folded: false } });
     move({
@@ -618,12 +650,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
       least: ANSWER_ZOOM,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each press
-  }, [foundKey, finding?.round, isThere]);
+  }, [foundKey, finding?.round, isThere, width === 0, placed]);
 
-  const [focused, setFocused] = useState<string | null>(null);
-  const [live, setLive] = useState<string | null>(null);
-  /** The tile that fills the window. */
-  const [wide, setWide] = useState<string | null>(null);
+  // The head is chosen from the start: that lifts nothing until it is meant.
+  const { lit, ...lifting } = useLit(faces.get(chosen ?? '')?.head ? undefined : chosen);
   const groupAt = (box: Box): CSSProperties => ({
     left: box.x,
     top: box.y,
@@ -632,7 +662,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
   });
   // A big canvas draws only the cards near the window; the wires stay.
   const light = items.length > LIGHT_ABOVE && placed;
-  const drawn = ({ item }: { item: CanvasItem }) =>
+  const drawn = ({ item }: Drawn) =>
+    layout.items.has(item.key) &&
     isDrawn(
       light,
       layout.items.get(item.key),
@@ -641,7 +672,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       camera,
     );
   // The slot is what moves: a card keeps its own place inside it.
-  const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
+  const drawSlot = (entry: Drawn) => (
     <div
       key={entry.item.key}
       className="cv-slot"
@@ -651,7 +682,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       {drawItem(entry)}
     </div>
   );
-  const drawItem = ({ item, depth }: { item: CanvasItem; depth: number }) => {
+  const drawItem = ({ item, depth }: Drawn) => {
     const box = layout.items.get(item.key);
     if (box === undefined) return null;
     if (item.kind === 'work')
@@ -804,24 +835,33 @@ export function BoardCanvas(props: BoardCanvasProps) {
     layout.edges.filter(
       (edge) => edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
     );
-  const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
-    const state = stateOf(group, edge);
-    const hue = (narrow ? undefined : faces.get(edge.to)?.hue) ?? hues.get(edge.to) ?? 0;
-    const ends = { 'data-wire': edge.to, 'data-from': edge.from, d: edge.path };
+  const wiresIn = (group: CanvasGroup): DrawnWire[] =>
+    edgesOf(group).map((edge) => ({
+      from: edge.from,
+      to: edge.to,
+      path: edge.path,
+      state: stateOf(group, edge),
+      hue: wireHue.get(edge.to) ?? 0,
+      project: edge.from === projectKey(group.id),
+    }));
+  const drawRow = ({ key, lead, count }: RestedRow) => {
+    const box = layout.items.get(key);
+    if (box === undefined) return null;
     return (
-      <g
-        key={`${edge.from}>${edge.to}`}
-        className="cv-wire"
-        data-state={state}
-        data-head={faces.get(edge.from)?.head}
-        data-project={edge.from === projectKey(group.id)}
-        style={{ '--face-hue': hue } as CSSProperties}
+      <div
+        key={key}
+        className="cv-slot"
+        data-key={key}
+        style={{ '--face-hue': hues.get(lead) } as CSSProperties}
       >
-        <path {...ends} className="cv-edge" />
-        {state === 'run' && edge.from !== projectKey(group.id) && (
-          <path d={edge.path} className="cv-edge-dash" />
-        )}
-      </g>
+        <RestRow
+          count={count}
+          open={unfolded.has(key)}
+          lead={faces.get(lead)?.name ?? ''}
+          box={box}
+          onPress={() => props.onFold(key)}
+        />
+      </div>
     );
   };
   const drawGroup = (group: CanvasGroup) => {
@@ -887,8 +927,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 </div>
               );
             })}
-          <svg className="cv-edges">{edgesOf(group).map((edge) => drawWire(group, edge))}</svg>
-          {flat(group.items).filter(drawn).map(drawSlot)}
+          <Wires wires={wiresIn(group)} lit={lit} still={dragged !== null} />
+          {inOrder(group.items, resting).map((one) =>
+            'row' in one ? drawRow(one.row) : drawn(one) && drawSlot(one),
+          )}
           {group.items.map(drawGate)}
         </div>
         {(narrow ? group.resting.length : 0) + group.moreWork > 0 && (
@@ -913,9 +955,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
       data-tiles={!narrow}
       // What one takes hold of stays as wide as the pointer needs, however far away.
       style={{ '--hold': `${8 / k}px` } as CSSProperties}
-      onFocus={(event) =>
-        setFocused(event.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
-      }
+      {...lifting}
+      onFocus={(event) => {
+        lifting.onFocus(event);
+        setFocused(event.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? null);
+      }}
     >
       <Surface
         camera={camera}

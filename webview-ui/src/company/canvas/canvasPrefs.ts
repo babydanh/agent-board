@@ -6,11 +6,13 @@
 
 import type { Moved, MovedTiles } from './tileLayout.js';
 
-/** v5: projects always stand in one row; places from before it are let go, see `withoutPlaces`. */
-const KEY = 'company.canvas.v5';
-const OLD_KEY = 'company.canvas.v4';
+/** v6: the factory is the first view, see `toFactory`. */
+const KEY = 'company.canvas.v6';
+const CANVAS_FIRST_KEY = 'company.canvas.v5';
+/** Before v5 projects stood in more rows; those places are let go, see `withoutPlaces`. */
+const ROWS_KEY = 'company.canvas.v4';
 
-const VIEWS = ['canvas', 'kanban', 'text', 'desk'] as const;
+const VIEWS = ['factory', 'canvas', 'kanban', 'text', 'desk'] as const;
 
 export interface CanvasPrefs {
   view: (typeof VIEWS)[number];
@@ -32,7 +34,7 @@ export interface CanvasPrefs {
 }
 
 export const DEFAULT_PREFS: CanvasPrefs = {
-  view: 'canvas',
+  view: 'factory',
   camera: null,
   unfolded: [],
   notify: false,
@@ -62,7 +64,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
     const value = JSON.parse(raw ?? '') as Record<string, unknown> | null;
     const unfolded = Array.isArray(value?.['unfolded']) ? (value['unfolded'] as unknown[]) : [];
     return {
-      view: VIEWS.find((view) => view === value?.['view']) ?? 'canvas',
+      view: VIEWS.find((view) => view === value?.['view']) ?? 'factory',
       camera: parseCamera(value?.['camera']),
       unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
       notify: value?.['notify'] === true,
@@ -85,11 +87,18 @@ export function withoutPlaces(old: CanvasPrefs): CanvasPrefs {
   return { ...old, camera: null, moved: Object.fromEntries(moved) as MovedTiles };
 }
 
+/** The canvas was the first view, so having it says no choice; any other one was picked. */
+const toFactory = (old: CanvasPrefs): CanvasPrefs =>
+  old.view === 'canvas' ? { ...old, view: 'factory' } : old;
+
 export function readCanvasPrefs(): CanvasPrefs {
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const read = (key: string) => window.localStorage.getItem(key);
+    const raw = read(KEY);
     if (raw !== null) return parseCanvasPrefs(raw);
-    return withoutPlaces(parseCanvasPrefs(window.localStorage.getItem(OLD_KEY)));
+    const old = read(CANVAS_FIRST_KEY);
+    if (old !== null) return toFactory(parseCanvasPrefs(old));
+    return toFactory(withoutPlaces(parseCanvasPrefs(read(ROWS_KEY))));
   } catch {
     return DEFAULT_PREFS;
   }

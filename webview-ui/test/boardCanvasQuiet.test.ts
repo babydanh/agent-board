@@ -45,7 +45,8 @@ describe('the rail beside the canvas', () => {
   it("shows the mock-up's icons, and one button for everything else", () => {
     expect(onRail(html)).toEqual([
       'Trang',
-      'Canvas',
+      'Xưởng',
+      'Phiên',
       'Chữ của mọi con',
       'Cây git',
       'Bàn trả lời',

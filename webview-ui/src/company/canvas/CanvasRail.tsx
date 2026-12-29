@@ -78,8 +78,12 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     ...(item.page === 'guard' && redGuardCount > 0 ? { count: redGuardCount } : {}),
     run: () => selectPage(item.page),
   });
+  // Without conductors the factory has nothing to show: the terminals stand in its place.
+  const sessions = boardView('canvas', 'Phiên', 'canvas');
   const rail: Entry[] = [
-    boardView('canvas', 'Canvas', 'canvas'),
+    ...(conductors === null
+      ? [{ ...sessions, current: onBoard && (view === 'canvas' || view === 'factory') }]
+      : [boardView('factory', 'Xưởng', 'house'), sessions]),
     // Only where there are conductors: the page shows their children.
     ...(conductors === null ? [] : [boardView('text', 'Chữ của mọi con', 'terminal')]),
     ...navItems.filter((item) => item.page === 'ledger').map(page),

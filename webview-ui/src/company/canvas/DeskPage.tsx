@@ -172,7 +172,7 @@ export function DeskPage(props: Props) {
   };
   const waits = deskCount(entries);
   const look = entry && lookOf(entry, orchestras);
-  const side = beside ? 'Mở cả trang' : 'Về canvas';
+  const side = beside ? 'Mở cả trang' : 'Thu về ngăn bên';
   return (
     <section
       ref={root}

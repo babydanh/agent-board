@@ -18,6 +18,7 @@ import {
 } from '../src/company/canvas/tileLayout.js';
 import { ClientContext } from '../src/orchestra/hooks.js';
 import { connect } from './orchestra/support.js';
+import { cornersOf, tangles } from './wireGeometry.js';
 
 const lead = (key: string, children: LayoutItem[] = []): LayoutItem => ({
   key,
@@ -89,7 +90,27 @@ describe('terminals on the canvas', () => {
     const boxes = frames.map((one) => one.box);
     expect(new Set(boxes.map((one) => one.y)).size).toBe(1);
     const gaps = boxes.slice(1).map((one, i) => one.x - boxes[i].x - boxes[i].width);
-    expect(new Set(gaps)).toEqual(new Set([28]));
+    expect(new Set(gaps)).toEqual(new Set([96]));
+  });
+
+  it('TC-ROW-06 stand right under the head, however many sessions of nobody there are', () => {
+    const [group] = scene;
+    const others = Array.from({ length: 12 }, (_, i) => job(`o${i}`));
+    const { items, frames } = layoutTiles([{ ...group, items: [...group.items, ...others] }]);
+    expect(frames.map(({ box: { y } }) => y)).toEqual(layout.frames.map(({ box: { y } }) => y));
+    const end = Math.max(...frames.map((one) => one.box.x + one.box.width));
+    for (const { key } of others) expect(items.get(key)!.x, key).toBeGreaterThan(end);
+  });
+  it('TC-ROW-05 keep projects further from each other than the workers of one', () => {
+    const between = (a: Box, b: Box) => b.x - a.x - a.width;
+    const [shop, cup] = layout.frames.map((one) => one.box);
+    expect(between(shop, cup)).toBeGreaterThan(between(box('s1'), box('s3')));
+    // A lead with workers below another stands clear of the workers beside it, too.
+    const { items } = layoutTiles([
+      { ...scene[0], items: [lead('a', [job('w1'), lead('b', [job('b1')]), job('w2')])] },
+    ]);
+    const [w1, b, b1] = ['w1', 'b', 'b1'].map((key) => items.get(key)!);
+    expect(b.y - w1.y - w1.height).toBeGreaterThan(b1.y - b.y - b.height);
   });
 
   it('TC-PEER-01 have the other sessions of a project below its workers, without a wire', () => {
@@ -231,7 +252,7 @@ describe('terminals on the canvas', () => {
       expect(order(one).map((frame) => frame.lead)).toEqual(['idle', 'shop', 'cup']);
       const boxes = order(one).map((frame) => frame.box);
       for (const [i, box] of boxes.slice(1).entries())
-        expect(box.x - boxes[i].x - boxes[i].width).toBe(28);
+        expect(box.x - boxes[i].x - boxes[i].width).toBe(96);
     }
     const cup = layout.frames[1].box;
     const between = { ...STILL, dx: cup.x - layout.frames[2].box.x - 40, dy: -30 };
@@ -252,10 +273,13 @@ describe('terminals on the canvas', () => {
   it('TC-FREE-03 are reached around what stands between', () => {
     const [shop, , idle] = layout.frames.map((one) => one.box);
     const under = { ...STILL, dx: shop.x - idle.x, dy: shop.height + 200 };
-    const { edges, frames } = layoutTiles(scene, dropped(layout, {}, frameKey('idle'), under));
-    const path = edges.find((one) => one.to === 'idle')!.path;
-    const xs = path.match(/-?[\d.]+/g)!.map(Number);
-    expect(xs.some((x, i) => i % 2 === 0 && x < frames[0].box.x)).toBe(true);
+    const now = layoutTiles(scene, dropped(layout, {}, frameKey('idle'), under));
+    const between = now.frames[0].box;
+    expect(now.items.get('idle')!.y).toBeGreaterThan(between.y + between.height);
+    const corners = cornersOf(now.edges.find((one) => one.to === 'idle')!.path);
+    // Down beside it, on whichever side is nearer.
+    expect(corners.some(({ x }) => x < between.x || x > between.x + between.width)).toBe(true);
+    expect(tangles(now, ['head'])).toEqual([]);
   });
   it('keep their sizes, and a broken memory is let go', () => {
     const at = { dw: 1, dh: 2, x: 3, y: -4 };

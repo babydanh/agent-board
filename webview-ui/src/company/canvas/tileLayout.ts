@@ -8,6 +8,7 @@
 import {
   boundsOf,
   type Box,
+  type CanvasEdge,
   type CanvasLayout,
   grow,
   type LayoutGroup,
@@ -15,8 +16,17 @@ import {
   SIZES,
   type Tree,
   waitsFor,
-  wire,
 } from './canvasLayout.js';
+import {
+  around as wayAround,
+  bent,
+  isClear,
+  type Laid,
+  piecesOf,
+  type Point,
+  tidy,
+  type Wanted,
+} from './wireRoutes.js';
 
 /** What the user changed about a tile, or about the frame of a project. */
 export interface Moved {
@@ -55,8 +65,10 @@ export interface TileFrame {
 interface Link {
   from: string;
   to: string;
-  /** The target stands beside it, below it, or below in a later column. */
-  how: 'beside' | 'below' | 'past';
+  /** The target stands beside it, or below it. */
+  how: 'beside' | 'below';
+  /** To a later column it goes along above the tiles there: how far below the top of the lead. */
+  lane?: number;
 }
 
 export interface TileLayout extends CanvasLayout {
@@ -85,10 +97,18 @@ export const UNTOUCHED: Moved = { dw: 0, dh: 0 };
 export const STILL: Shift = { dx: 0, dy: 0, dw: 0, dh: 0 };
 export const TILE_LEAST = { width: 280, height: 140 };
 const GAP = 24;
-/** Between the head and the frames, and how far above a frame the wire from the head runs. */
+/** Below and above a lead that has workers of its own. */
+const CLUSTER_GAP = 48;
+/** Between the head and what stands beside it. */
 const APART = 60;
-const LANE = APART / 2;
-const ASIDE = 28;
+/** Every project has a lane of its own for the wire from the head: how far they are from each
+ * other, and the room above the first and below the last. */
+const LANE_STEP = 18;
+const LANE_ROOM = 30;
+/** Between two projects: clearly more than between the tiles of one. */
+const ASIDE = 96;
+/** The room a wire inside a frame keeps when it goes around something. */
+const WIRE_ROOM = 6;
 /** Workers of one conductor stand in columns of this many: they spread sideways. */
 const ROWS = 2;
 /** How far above or below the row a frame dropped there still belongs to it. */
@@ -101,15 +121,9 @@ const FRAME_TOP = 44;
 const EDGE = 28;
 const STRIP = 68;
 const NAME = { width: 360, height: 40 };
-/** How round a wire turns. */
-const CORNER = 10;
 
 type Places = Map<string, Box>;
 type Size = Pick<Box, 'width' | 'height'>;
-interface Point {
-  x: number;
-  y: number;
-}
 /** What is gathered while the tiles are placed. */
 interface Placing extends Pick<TileLayout, 'links' | 'kinds'> {
   moved: MovedTiles;
@@ -139,6 +153,7 @@ function besideAll(box: Box, standing: readonly Box[]): Box {
 
 function sizeOf(item: LayoutItem, depth: number): Size {
   const lead = item.size === 'lead';
+  if (item.size === 'rest') return { ...SIZES.rest, width: WIDTH - depth * INDENT };
   if (!lead && !['child', 'live', 'ask'].includes(item.size)) return SIZES[item.size];
   const { height } = item.rests ? RESTING : lead && depth === 0 ? LEAD : WORKER;
   return { width: WIDTH - depth * INDENT, height };
@@ -155,8 +170,37 @@ function place(key: string, at: Point, kind: Size, to: Placing): Box {
   };
 }
 
-/** Puts a tile, below it all that follows it, and below that the other sessions of its folder.
- * Gives the room they take. */
+/** It leads others: they stand together, clear of the rest. */
+const isCluster = ({ item, next }: Tree) => item.size === 'lead' && next.length > 0;
+
+/** Puts workers in columns below what already stands under their lead at `at`, which takes `room`,
+ * and gives the room all of it takes. `put` places one with all that follows it. */
+function placeColumns(
+  trees: readonly Tree[],
+  { key, at, wide: own, room }: { key: string; at: Point; wide: number; room: Size },
+  put: (tree: Tree, spot: Point) => Size,
+  { links }: Pick<Placing, 'links'>,
+): Size {
+  if (trees.length === 0) return room;
+  const gap = trees.some(isCluster) ? CLUSTER_GAP : GAP;
+  const first = room.height + GAP;
+  let [x, wide, down, tall] = [0, own, first, first];
+  trees.forEach((next, i) => {
+    if (i > 0 && i % ROWS === 0) [x, down] = [wide + gap, first];
+    const size = put(next, { x: at.x + x + INDENT, y: at.y + down });
+    const lane = i < ROWS ? {} : { lane: first - GAP / 2 };
+    // The row of those at rest is part of its lead.
+    if (next.item.size !== 'rest')
+      links.push({ from: key, to: next.item.key, how: 'below', ...lane });
+    wide = Math.max(wide, x + INDENT + size.width);
+    down += size.height + gap;
+    tall = Math.max(tall, down);
+  });
+  return { width: Math.max(room.width, wide), height: tall - gap };
+}
+
+/** Puts a tile, below it its workers, then the row of those at rest and the ones it opened, and
+ * below that the other sessions of its folder. Gives the room they take. */
 function placeTree(tree: Tree, given: Point, depth: number, places: Places, to: Placing): Size {
   const { key } = tree.item;
   const own = placeOf(key, to.moved);
@@ -166,26 +210,26 @@ function placeTree(tree: Tree, given: Point, depth: number, places: Places, to: 
     if (to.put.has(key)) to.put.add(next.item.key);
     return placeTree(next, spot, deep, places, to);
   };
-  const peers = tree.next.filter((one) => one.item.peer);
-  const others = tree.next.filter((one) => !one.item.peer);
-  const box = place(key, at, sizeOf(tree.item, depth), to);
+  const kind = sizeOf(tree.item, depth);
+  const box = tree.item.size === 'rest' ? { ...at, ...kind } : place(key, at, kind, to);
   places.set(key, box);
-  const first = box.height + GAP;
-  let [x, wide, down, tall] = [0, box.width, first, first];
-  others.forEach((next, i) => {
-    if (i > 0 && i % ROWS === 0) [x, down] = [wide + GAP, first];
-    const size = follow(next, { x: at.x + x + INDENT, y: at.y + down }, depth + 1);
-    to.links.push({ from: key, to: next.item.key, how: i < ROWS ? 'below' : 'past' });
-    wide = Math.max(wide, x + INDENT + size.width);
-    down += size.height + GAP;
-    tall = Math.max(tall, down);
-  });
-  for (const peer of peers) {
+  const others = tree.next.filter((one) => !one.item.peer);
+  const row = others.findIndex((one) => one.item.size === 'rest');
+  const blocks = row < 0 ? [others] : [others.slice(0, row), [others[row]], others.slice(row + 1)];
+  let room: Size = { width: box.width, height: box.height };
+  for (const block of blocks)
+    room = placeColumns(
+      block,
+      { key, at, wide: box.width, room },
+      (next, spot) => follow(next, spot, depth + 1),
+      to,
+    );
+  for (const peer of tree.next.filter((one) => one.item.peer)) {
+    const tall = room.height + CLUSTER_GAP;
     const size = follow(peer, { x: at.x, y: at.y + tall }, depth);
-    wide = Math.max(wide, size.width);
-    tall += size.height + GAP;
+    room = { width: Math.max(room.width, size.width), height: tall + size.height };
   }
-  return { width: wide, height: tall - GAP };
+  return room;
 }
 
 interface Block {
@@ -264,40 +308,48 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
   const leads = roots.filter((root) => root.item.size === 'lead');
   // Only the head directs conductors that direct others; its own work stands beside it.
   const head = leads.find((root) => root.next.some((next) => next.item.size === 'lead'));
-  const below = head?.next.filter((next) => next.item.size === 'lead') ?? [];
+  // Its own workers at rest stand beside it, with their row.
+  const directs = ({ item }: Tree) => item.size === 'lead' && !item.rests;
+  const below = head?.next.filter(directs) ?? [];
   const given = [...below, ...leads.filter((root) => root !== head)];
   const blocks = inTurn(
     given.map((tree) => blockOf(tree, to)),
     moved,
   );
   const wide = blocks.reduce((sum, { box }) => sum + box.width + ASIDE, -ASIDE);
-  const slot = { x: Math.max(0, (wide - HEAD.width) / 2), y: 0 };
+  // The lanes take their room above: what the user put somewhere keeps its place to the row.
+  const lift = Math.max(0, below.length - 1) * LANE_STEP;
+  const slot = { x: Math.max(0, (wide - HEAD.width) / 2), y: -lift };
   const headAt = head && placeOf(head.item.key, moved);
   const headBox = head && place(head.item.key, headAt ?? slot, HEAD, to);
-  const loose = [
-    ...(head?.next.filter((next) => next.item.size !== 'lead') ?? []),
-    ...roots.filter((root) => root.item.size !== 'lead'),
-  ];
   const beside = headBox ? slot.x + headBox.width + APART : 0;
-  let y = 0;
-  for (const tree of loose) y += placeTree(tree, { x: beside, y }, 1, places, to).height + GAP;
+  let y = -lift;
+  for (const tree of head?.next.filter((next) => !directs(next)) ?? [])
+    y += placeTree(tree, { x: beside, y }, 1, places, to).height + GAP;
+  const left = head ? Math.max(0, (HEAD.width - wide) / 2) : 0;
+  // Sessions of nobody stand right of all the projects: these stay close under the head.
+  const loose = roots.filter((root) => root.item.size !== 'lead');
+  const clear = head && blocks.length > 0 && y === -lift;
+  let looseY = y;
+  const looseX = clear ? Math.max(beside, left + wide + ASIDE) : beside;
+  for (const tree of loose)
+    looseY += placeTree(tree, { x: looseX, y: looseY }, 1, places, to).height + GAP;
+  if (!clear) y = looseY;
   if (head && headBox) places.set(head.item.key, headBox);
-  const over = Math.max(headBox?.height ?? 0, y - GAP);
-  const from = {
-    x: head ? Math.max(0, (HEAD.width - wide) / 2) : 0,
-    y: over > 0 ? over + APART : 0,
-  };
+  const over = Math.max(headBox?.height ?? 0, y + lift - GAP);
+  const from = { x: left, y: over > 0 ? over + 2 * LANE_ROOM : 0 };
   const boxes = rowOf(blocks, from, [...places.values()], moved);
   blocks.forEach(({ box, places: own }, i) => {
     for (const [key, one] of own)
       places.set(key, { ...one, x: one.x + boxes[i].x - box.x, y: one.y + boxes[i].y - box.y });
   });
-  for (const { item } of head?.next ?? [])
-    links.push({
-      from: head!.item.key,
-      to: item.key,
-      how: item.size === 'lead' ? 'below' : 'beside',
-    });
+  for (const next of head?.next ?? [])
+    if (next.item.size !== 'rest')
+      links.push({
+        from: head!.item.key,
+        to: next.item.key,
+        how: directs(next) ? 'below' : 'beside',
+      });
   const frames = blocks.map(({ lead, places: own }) => ({
     lead,
     keys: [...own.keys()],
@@ -306,71 +358,97 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
   return { places, frames };
 }
 
-/** A line through the points with round corners. */
-function bent(points: readonly Point[]): string {
-  const [first, ...rest] = points;
-  const toward = (from: Point, to: Point): Point => {
-    const length = Math.hypot(to.x - from.x, to.y - from.y);
-    const step = length === 0 ? 0 : Math.min(CORNER, length / 2) / length;
-    return { x: from.x + (to.x - from.x) * step, y: from.y + (to.y - from.y) * step };
-  };
-  const steps = rest.map((point, i) => {
-    const next = rest[i + 1];
-    if (next === undefined) return `L${point.x} ${point.y}`;
-    const [a, b] = [toward(point, points[i]), toward(point, next)];
-    return `L${a.x} ${a.y}Q${point.x} ${point.y} ${b.x} ${b.y}`;
+type Ends = Pick<Wanted, 'direct' | 'starts' | 'ends'>;
+type Port = Wanted['starts'][number];
+
+const port = (x: number, y: number, dx: number, dy: number): Port => ({
+  at: { x, y },
+  out: { x: x + dx, y: y + dy },
+});
+const foot = (box: Box) => box.y + box.height;
+const right = (box: Box) => box.x + box.width;
+
+/** From the foot of the head to the top of every project, each in a lane of its own. The outermost
+ * of either side runs highest: so no two of them cross. */
+function intoFrames(from: Box, targets: readonly { box: Box; row: number }[]): Ends[] {
+  const over = (box: Box) => box.x + Math.min(box.width, FRAME_WIDTH) / 2;
+  const order = targets
+    .map((_, i) => i)
+    .sort((a, b) => over(targets[a].box) - over(targets[b].box));
+  const startOf = (turn: number) => from.x + (from.width * (turn + 1)) / (order.length + 1);
+  const goesLeft = (turn: number) => over(targets[order[turn]].box) < startOf(turn);
+  const turns = order.map((_, turn) => turn);
+  const lefts = turns.filter(goesLeft);
+  const rights = turns.filter((turn) => !goesLeft(turn)).reverse();
+  const lanes = turns.flatMap((i) => [lefts[i], rights[i]].filter((turn) => turn !== undefined));
+  return targets.map(({ box, row }, i) => {
+    const turn = order.indexOf(i);
+    const [x, top] = [startOf(turn), over(box)];
+    const lane = row - LANE_ROOM - (order.length - 1 - lanes.indexOf(turn)) * LANE_STEP;
+    // Around something it may leave and enter at the sides, each at a height of its own.
+    const side = (turn + 1) * LANE_STEP;
+    const enter = FRAME_TOP / 2;
+    return {
+      direct: [
+        { x, y: foot(from) },
+        { x, y: lane },
+        { x: top, y: lane },
+        { x: top, y: box.y },
+      ],
+      starts: [
+        port(x, foot(from), 0, LANE_STEP),
+        port(from.x, from.y + side, -LANE_STEP, 0),
+        port(right(from), from.y + side, LANE_STEP, 0),
+        port(x, from.y, 0, -LANE_STEP),
+      ],
+      ends: [
+        port(top, box.y, 0, -LANE_STEP),
+        port(box.x, box.y + enter, -LANE_STEP, 0),
+        port(right(box), box.y + enter, LANE_STEP, 0),
+        port(top, foot(box), 0, LANE_STEP),
+      ],
+    };
   });
-  return `M${first.x} ${first.y}${steps.join('')}`;
 }
 
-/** From the side of the head to a frame that stands beside or above it. */
-function across(from: Box, to: Box): string {
-  const right = to.x + to.width / 2 > from.x + from.width / 2;
-  const [x, end] = right ? [from.x + from.width, to.x] : [from.x, to.x + to.width];
-  const [y, middle] = [from.y + from.height / 2, to.y + to.height / 2];
-  const bend = (right ? 1 : -1) * Math.max(LANE, Math.abs(end - x) / 2);
-  return `M${x} ${y}C${x + bend} ${y} ${end - bend} ${middle} ${end} ${middle}`;
-}
-
-/** Out of the foot of the head and down into the top of a frame, around the frames between. */
-function intoFrame(from: Box, to: Box, frames: readonly Box[]): string {
-  const start = { x: from.x + from.width / 2, y: from.y + from.height };
-  // Above its conductor, also when workers stand in more columns.
-  const [lane, middle] = [to.y - LANE, to.x + Math.min(to.width, FRAME_WIDTH) / 2];
-  if (lane < start.y) return across(from, to);
-  const turn = Math.min(lane, start.y + LANE);
-  const column = { x: middle, y: turn, width: 1, height: to.y - turn };
-  const between = frames.filter((one) => one !== to && meets(one, column));
-  const side = Math.min(to.x, ...between.map((one) => one.x)) - ASIDE / 2;
-  return bent([
-    start,
-    { x: start.x, y: turn },
-    ...(between.length > 0
-      ? [
-          { x: side, y: turn },
-          { x: side, y: lane },
-          { x: middle, y: lane },
-        ]
-      : [{ x: middle, y: turn }]),
-    { x: middle, y: to.y },
-  ]);
-}
-
-/** Down from a conductor and into the side of a worker; to a later column first along above it. */
-function intoWorker(from: Box, to: Box, past: boolean): string {
-  const start = { x: from.x + INDENT / 2, y: from.y + from.height };
-  const [side, bar, lane] = [to.x - INDENT / 2, to.y + BAR / 2, start.y + GAP / 2];
-  return bent([
-    start,
-    ...(past
-      ? [
-          { x: start.x, y: lane },
-          { x: side, y: lane },
-          { x: side, y: bar },
-        ]
-      : [{ x: start.x, y: bar }]),
-    { x: to.x, y: bar },
-  ]);
+/** Down from a lead and into the side of a worker, to a later column first along above it; to what
+ * stands beside the head out of its side. */
+function intoWorker(from: Box, to: Box, { how, lane }: Link): Ends {
+  const bar = to.y + BAR / 2;
+  const start = { x: from.x + INDENT / 2, y: foot(from) };
+  const middle = { x: right(from), y: from.y + from.height / 2 };
+  const side = to.x - INDENT / 2;
+  const end = { x: to.x, y: bar };
+  const along = from.y + (lane ?? 0);
+  const down = [{ x: start.x, y: bar }];
+  const past = [
+    { x: start.x, y: along },
+    { x: side, y: along },
+    { x: side, y: bar },
+  ];
+  const beside = [
+    { x: middle.x + APART / 2, y: middle.y },
+    { x: middle.x + APART / 2, y: bar },
+  ];
+  const direct =
+    how === 'beside'
+      ? [middle, ...beside, end]
+      : [start, ...(lane === undefined ? down : past), end];
+  return {
+    direct,
+    starts: [
+      port(start.x, start.y, 0, 2 * WIRE_ROOM),
+      port(middle.x, middle.y, 2 * WIRE_ROOM, 0),
+      port(from.x, middle.y, -2 * WIRE_ROOM, 0),
+      port(start.x, from.y, 0, -2 * WIRE_ROOM),
+    ],
+    ends: [
+      port(to.x, bar, -2 * WIRE_ROOM, 0),
+      port(right(to), bar, 2 * WIRE_ROOM, 0),
+      port(to.x + to.width / 2, to.y, 0, -2 * WIRE_ROOM),
+      port(to.x + to.width / 2, foot(to), 0, 2 * WIRE_ROOM),
+    ],
+  };
 }
 
 export const SIDES = ['n', 'e', 's', 'w', 'ne', 'se', 'sw', 'nw'] as const;
@@ -392,11 +470,11 @@ export function stretch(was: Shift, side: Side, dx: number, dy: number, base: Si
 }
 
 /** The nearest place to a box where nothing stands: beside, above or below what it lies on. */
-function nearestClear(box: Box, standing: readonly Box[]): Box {
+function nearestClear(box: Box, standing: readonly Box[], gap: number): Box {
   const free = (one: Box) => !standing.some((other) => meets(one, other));
   if (free(box)) return box;
-  const xs = standing.flatMap((one) => [one.x - box.width - ASIDE, one.x + one.width + ASIDE]);
-  const ys = standing.flatMap((one) => [one.y - box.height - APART, one.y + one.height + APART]);
+  const xs = standing.flatMap((one) => [one.x - box.width - gap, one.x + one.width + gap]);
+  const ys = standing.flatMap((one) => [one.y - box.height - gap, one.y + one.height + gap]);
   const spots = [
     ...xs.map((x) => ({ ...box, x })),
     ...ys.map((y) => ({ ...box, y })),
@@ -450,7 +528,8 @@ export function dropped(
   const kept = { dw, dh, ...(folded && { folded }) };
   const after = turnOf(layout, key, to);
   if (after !== undefined) return { ...moved, [key]: { ...kept, after } };
-  const now = nearestClear(to, neighbours(layout, key));
+  const inFrame = layout.frames.some((one) => frameKey(one.lead) !== key && one.keys.includes(key));
+  const now = nearestClear(to, neighbours(layout, key), inFrame ? GAP : ASIDE);
   const at = { x: Math.round(now.x - from.x), y: Math.round(now.y - from.y) };
   return { ...moved, [key]: { ...kept, ...at } };
 }
@@ -489,6 +568,79 @@ export function wideBox({ x, y, k, size }: Point & { k: number; size: Size }, fo
   };
 }
 
+interface Standing extends Pick<TileLayout, 'links' | 'frames'> {
+  items: ReadonlyMap<string, Box>;
+}
+
+/** Every wire as the layout has it, with all that it may not run through. */
+function wantedOf({ links, frames, items }: Standing): Wanted[] {
+  const homes = new Map(frames.flatMap((one) => one.keys.map((key) => [key, one])));
+  const leads = new Map(frames.map((one) => [one.lead, one]));
+  const loose = [...items].filter(([key]) => !homes.has(key)).map(([, box]) => box);
+  const intoFrame = ({ from, to }: Link) => !homes.has(from) && leads.has(to);
+  const heads = links.filter(intoFrame);
+  const lanes = new Map(
+    [...new Set(heads.map((one) => one.from))].flatMap((from) => {
+      const own = heads.filter((one) => one.from === from);
+      const ways = intoFrames(
+        items.get(from)!,
+        own.map((one) => leads.get(one.to)!),
+      );
+      return own.map((one, i) => [one, ways[i]] as const);
+    }),
+  );
+  return links.map((link) => {
+    const home = homes.get(link.from);
+    const far = lanes.get(link);
+    const [from, to] = [items.get(link.from)!, far ? leads.get(link.to)!.box : items.get(link.to)!];
+    const others = [
+      ...frames.flatMap((one) =>
+        one === home ? one.keys.map((key) => items.get(key)!) : [one.box],
+      ),
+      ...loose,
+    ];
+    return {
+      family: far ? `${link.from}>${link.to}` : link.from,
+      from,
+      to,
+      others: others.filter((box) => box !== from && box !== to),
+      step: far ? LANE_STEP : WIRE_ROOM,
+      ...(far ?? intoWorker(from, to, link)),
+    };
+  });
+}
+
+/** The wires: each in its own place, and only then those that have to go around something. While a
+ * tile is `held` none looks for a way: one with both ends elsewhere by the same goes along. */
+function wiresOf(now: Standing, held?: TileLayout): CanvasEdge[] {
+  const wanted = wantedOf(now);
+  const laid: Laid[] = [];
+  const lay = (one: Wanted, way: readonly Point[]) => {
+    const points = tidy(way);
+    laid.push(...piecesOf(one.family, points));
+    return points;
+  };
+  const clear = wanted.map((one) => (isClear(one, laid) ? lay(one, one.direct) : undefined));
+  return now.links.map(({ from, to }, i) => {
+    const one = wanted[i];
+    const way = () => (held ? along(held, now, i) : wayAround(one, laid)) ?? one.direct;
+    const points = clear[i] ?? lay(one, way());
+    return { from, to, path: bent(points), points };
+  });
+}
+
+/** A wire as it was, taken along by its two ends; undefined when they went different ways. */
+function along(was: TileLayout, now: Standing, i: number): readonly Point[] | undefined {
+  const { from, to } = was.links[i];
+  const [a, b] = [from, to].map((key) => {
+    const [old, box] = [was.items.get(key)!, now.items.get(key)!];
+    const resized = old.width !== box.width || old.height !== box.height;
+    return { x: box.x - old.x, y: box.y - old.y, resized };
+  });
+  if (a.x !== b.x || a.y !== b.y || a.resized || b.resized) return undefined;
+  return was.edges[i].points?.map(({ x, y }) => ({ x: x + a.x, y: y + a.y }));
+}
+
 /** The layout with what the pointer holds where it is now; the wires follow. */
 export function moveTiles(layout: TileLayout, held: Readonly<Record<string, Shift>>): TileLayout {
   const framed = new Map(layout.frames.flatMap((one) => one.keys.map((key) => [key, one.lead])));
@@ -507,18 +659,13 @@ export function moveTiles(layout: TileLayout, held: Readonly<Record<string, Shif
     ...one,
     box: around(one.keys.map((key) => items.get(key)!)),
   }));
-  const frameOf = new Map(frames.map((one) => [one.lead, one.box]));
-  const boxes = frames.map((one) => one.box);
-  const edges = layout.links.map(({ from, to, how }) => {
-    const [a, b] = [items.get(from)!, items.get(to)!];
-    const frame = framed.has(from) ? undefined : frameOf.get(to);
-    if (frame) return { from, to, path: intoFrame(a, frame, boxes) };
-    return { from, to, path: how === 'beside' ? wire(a, b) : intoWorker(a, b, how === 'past') };
-  });
+  const leads = new Set(frames.map((one) => one.lead));
+  // Without wires yet it was only just laid out.
+  const edges = wiresOf({ ...layout, items, frames }, layout.edges.length > 0 ? layout : undefined);
   // The name of a group stands on its head, wherever that is.
   const projects = new Map(layout.projects);
   for (const { from, to } of layout.links) {
-    const head = framed.has(from) || !frameOf.has(to) ? undefined : items.get(from);
+    const head = framed.has(from) || !leads.has(to) ? undefined : items.get(from);
     if (head)
       projects.set(layout.groupOf.get(from)!, { ...NAME, x: head.x, y: head.y - NAME.height - 4 });
   }
