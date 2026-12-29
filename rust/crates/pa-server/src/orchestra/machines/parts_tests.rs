@@ -205,6 +205,7 @@ impl Lab {
             after_branches: Vec::new(),
             checks: Vec::new(),
             checking: Vec::new(),
+            turn: None,
         }
     }
 
@@ -1201,5 +1202,180 @@ async fn a_machine_asleep_for_long_is_woken_once_for_the_result() {
     lab.poll(&[]).await;
     lab.poll(&[]).await;
     assert_eq!(lab.fake.count("wakeMachine"), 1);
+    lab.end();
+}
+
+/// A line of a Claude Code transcript: what the assistant said, and why it stopped there.
+fn spoke(text: &str, stop: &str) -> String {
+    let said = json!({ "type": "assistant", "message": { "stop_reason": stop,
+        "content": [{ "type": "text", "text": text }] } });
+    format!("{said}\n")
+}
+
+/// The answer of a tool, with what Claude Code notes of it beside it.
+fn answered(result: &Value) -> String {
+    let line = json!({ "type": "user", "toolUseResult": result, "message": { "content":
+        [{ "type": "tool_result", "tool_use_id": "t1", "content": "ok" }] } });
+    format!("{line}\n")
+}
+
+fn notified(task: &str, status: &str) -> String {
+    let words =
+        format!("<task-notification>\n<task-id>{task}</task-id>\n{status}</task-notification>");
+    let line = json!({ "type": "queue-operation", "operation": "enqueue", "content": words });
+    format!("{line}\n")
+}
+
+/// A part whose session is on danh3, and what each look at it finds.
+async fn at_work() -> (Lab, impl AsyncFn(&Lab, &str) -> super::parts::Update) {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    let see = async |lab: &Lab, more: &str| {
+        held(&lab.fake.text).push_str(more);
+        let slots = || Vec::new();
+        let mut seen = look(&lab.parts, &lab.fake, &slots, &|_, _| Wanted::Go).await;
+        seen.remove(0)
+    };
+    (lab, see)
+}
+
+/// TC-CLOUD-03: a session that ended its turn without `cloud-xong` waits for an answer.
+#[tokio::test]
+async fn a_session_at_rest_that_did_not_report_done_asks_with_its_last_words() {
+    let (lab, see) = at_work().await;
+    let first = see(&lab, &spoke("Em đang chờ commit nền e0b0ae86.", "end_turn")).await;
+    assert_eq!(first.state, JobState::Run, "it has just spoken");
+    let asks = see(&lab, "").await;
+    assert_eq!(asks.state, JobState::Ask);
+    let why = asks.reason.clone().unwrap();
+    assert!(why.contains("chưa báo xong"), "{why}");
+    assert!(why.ends_with("Em đang chờ commit nền e0b0ae86."), "{why}");
+    // The same again is nothing new, also when only the session's own notes were written.
+    assert_eq!(see(&lab, "{\"type\":\"last-prompt\"}\n").await, asks);
+    let summary = json!({ "type": "user", "isCompactSummary": true,
+        "message": { "content": "Tóm tắt" } });
+    assert_eq!(see(&lab, &format!("{summary}\n")).await, asks);
+    // It sits at its prompt: a letter can be typed there.
+    assert!(lab.parts.all()[0].reachable);
+    // Answered, it works again.
+    let answer = json!({ "type": "user", "message": { "content": "Commit đây" } });
+    assert_eq!(see(&lab, &format!("{answer}\n")).await.state, JobState::Run);
+    lab.end();
+}
+
+/// Its machine falls asleep meanwhile: the question stays, and is not told again later.
+#[tokio::test]
+async fn a_question_at_rest_outlives_the_sleep_of_its_machine() {
+    let (lab, see) = at_work().await;
+    see(&lab, &spoke("Chờ commit.", "end_turn")).await;
+    let asks = see(&lab, "").await;
+    assert_eq!(asks.state, JobState::Ask);
+    let open = held(&lab.fake.machines)[0].1.take();
+    let asleep = see(&lab, "").await;
+    assert_eq!((asleep.state, asleep.reason), (asks.state, asks.reason));
+    assert!(asleep.silent);
+    held(&lab.fake.machines)[0].1 = open;
+    assert_eq!(see(&lab, "").await.state, JobState::Ask);
+    lab.end();
+}
+
+/// Whatever of it still runs, a command, an assistant of its own or a timer, it is at work.
+#[tokio::test]
+async fn a_session_whose_own_work_still_runs_does_not_ask() {
+    let started = [
+        json!({ "backgroundTaskId": "b1" }),
+        json!({ "isAsync": true, "status": "async_launched", "agentId": "b1" }),
+        json!({ "success": true, "resumedAgentId": "b1" }),
+        json!({ "taskId": "b1", "timeoutMs": 0, "persistent": true }),
+    ];
+    for result in started {
+        let (lab, see) = at_work().await;
+        let rests = spoke("Chờ test chạy xong.", "end_turn");
+        see(&lab, &(answered(&result) + &rests)).await;
+        assert_eq!(see(&lab, "").await.state, JobState::Run, "{result}");
+        // A word of it on the way is not its end.
+        see(&lab, &notified("b1", "")).await;
+        assert_eq!(see(&lab, "").await.state, JobState::Run, "{result}");
+        see(&lab, &notified("b1", "<status>completed</status>\n")).await;
+        assert_eq!(see(&lab, "").await.state, JobState::Ask, "{result}");
+        lab.end();
+    }
+    // A long command in front, and one that wakes itself up.
+    let (lab, see) = at_work().await;
+    see(&lab, &spoke("Chạy test.", "tool_use")).await;
+    assert_eq!(see(&lab, "").await.state, JobState::Run);
+    let later = json!({ "scheduledFor": 9e15 });
+    see(
+        &lab,
+        &(answered(&later) + &spoke("Lát xem lại.", "end_turn")),
+    )
+    .await;
+    assert_eq!(see(&lab, "").await.state, JobState::Run);
+    lab.end();
+}
+
+/// One that watches for a while: its notice ends it, however long it could have gone on.
+#[tokio::test]
+async fn a_watch_that_ended_early_does_not_hold_the_question_back() {
+    let (lab, see) = at_work().await;
+    let watch = json!({ "taskId": "m1", "timeoutMs": 3_600_000, "persistent": false });
+    see(&lab, &(answered(&watch) + &spoke("Đang canh.", "end_turn"))).await;
+    assert_eq!(see(&lab, "").await.state, JobState::Run);
+    see(&lab, &notified("m1", "<status>completed</status>\n")).await;
+    assert_eq!(see(&lab, "").await.state, JobState::Ask);
+    lab.end();
+}
+
+/// Silent for long: the question and its words stay, and it is said that the machine is away.
+#[tokio::test]
+async fn a_question_on_a_machine_that_stays_away_says_so() {
+    let (lab, see) = at_work().await;
+    see(&lab, &spoke("Chờ commit.", "end_turn")).await;
+    see(&lab, "").await;
+    held(&lab.fake.machines)[0].1 = None;
+    assert_eq!(see(&lab, "").await.state, JobState::Ask);
+    let file = lab.root.join("remote.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved[0]["tries"]["silent_since"] = json!(1.0);
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let parts = Parts::new(file);
+    let slots = || Vec::new();
+    let seen = look(&parts, &lab.fake, &slots, &|_, _| Wanted::Go).await;
+    assert_eq!(seen[0].state, JobState::Ask);
+    let why = seen[0].reason.clone().unwrap();
+    assert!(why.contains("Chờ commit."), "{why}");
+    assert!(why.ends_with("máy đang im lặng"), "{why}");
+    assert!(parts.move_to("o1", "j1", "danh4"), "it can be moved");
+    lab.end();
+}
+
+/// The machine was started again: what ran in the background there is gone.
+#[tokio::test]
+async fn a_session_opened_again_has_nothing_running() {
+    let (lab, see) = at_work().await;
+    let runs = answered(&json!({ "backgroundTaskId": "b1" }));
+    see(&lab, &(runs + &spoke("Chờ test.", "end_turn"))).await;
+    assert_eq!(see(&lab, "").await.state, JobState::Run);
+    let opened = json!({ "type": "attachment", "attachment":
+        { "type": "hook_success", "hookName": "SessionStart:resume" } });
+    see(&lab, &format!("{opened}\n")).await;
+    assert_eq!(see(&lab, "").await.state, JobState::Ask);
+    lab.end();
+}
+
+/// A part an older app followed: where its session stands is read once from what it said.
+#[tokio::test]
+async fn a_session_that_rested_before_this_app_knew_of_rest_asks_too() {
+    let (lab, see) = at_work().await;
+    see(&lab, &spoke("Chờ commit.", "end_turn")).await;
+    let file = lab.root.join("remote.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved[0].as_object_mut().unwrap().remove("turn");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let parts = Parts::new(file);
+    let slots = || Vec::new();
+    let seen = look(&parts, &lab.fake, &slots, &|_, _| Wanted::Go).await;
+    assert_eq!(seen[0].state, JobState::Ask);
+    assert_eq!(seen[0].lines, [""; 0], "nothing is told twice");
     lab.end();
 }

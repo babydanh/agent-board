@@ -1,6 +1,7 @@
 //! F8: cloud machines, and a conductor's work given to one. Reading never wakes a machine; nothing
 //! leaves this computer before the user said yes to a plan.
 
+mod bases;
 pub(super) mod cloud;
 mod homes;
 mod parts;
@@ -8,6 +9,7 @@ mod parts;
 mod parts_tests;
 pub(super) mod plans;
 mod ready;
+mod rest;
 mod route;
 #[cfg(test)]
 pub(super) mod tests;

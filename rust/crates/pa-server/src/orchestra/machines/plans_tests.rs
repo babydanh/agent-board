@@ -11,7 +11,7 @@ use super::super::parts_tests::Fake;
 use super::super::tests::{git, held, project};
 use super::Routes;
 use crate::orchestra::feature::Context;
-use pa_orchestra::contract::route::{Ask, Mode};
+use pa_orchestra::contract::route::{Ask, Mode, Run};
 
 /// A conductor saved with a part here and one on each of two machines.
 fn saved(folder: &str) -> Value {
@@ -162,6 +162,7 @@ pub(in crate::orchestra) fn sent(folder: &str, job: &str, machine: &str) -> Part
         after_branches: Vec::new(),
         checks: Vec::new(),
         checking: Vec::new(),
+        turn: None,
     }
 }
 
@@ -1483,4 +1484,415 @@ async fn an_open_canvas_with_nothing_elsewhere_does_not_keep_asking_the_accounts
     assert_eq!(fake.count("readRunningTmux"), asked);
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A worker saved with a worktree of its own, at a new commit named `subject` on top of `on`.
+fn with_worker(
+    saved: &mut Value,
+    root: &std::path::Path,
+    id: &str,
+    name: &str,
+    on: &str,
+) -> String {
+    let work = root.join("work");
+    let own = root.join(id);
+    let branch = format!("orchestra/{id}");
+    let folder = own.to_str().unwrap();
+    git(&work, &["worktree", "add", "-q", "-b", &branch, folder, on]);
+    let worker = json!({ "id": id, "name": name, "folder": own, "look": 1, "session": null,
+        "next": 1, "jobs": [], "chat": [], "below": "o1" });
+    saved["orchestras"].as_array_mut().unwrap().push(worker);
+    let subject = format!("of {id}");
+    git(&own, &["commit", "-qm", &subject, "--allow-empty"]);
+    git(&own, &["rev-parse", "HEAD"])
+}
+
+/// The project over a plan of `parts`, with danh3 on.
+async fn over_plan(
+    root: &std::path::Path,
+    mut saved: Value,
+    parts: &[Value],
+) -> (Arc<Service>, Arc<Fake>, Routes) {
+    let job = |part: &Value| {
+        json!({ "id": part["jobId"], "title": part["title"], "after": part["after"],
+            "state": "wait", "tail": [] })
+    };
+    saved["orchestras"][0]["jobs"] = parts.iter().map(job).collect();
+    saved["orchestras"][0]["plan"] = json!({ "planId": "p1", "parts": parts });
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = started(file).await;
+    service.keep_head(root.join("head")).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(root, &["danh3"]);
+    let routes = over(root, &service, &fake);
+    (service, fake, routes)
+}
+
+fn part_for(job: &str, to: &str, after: &[&str], task: &str) -> Value {
+    json!({ "jobId": job, "title": job, "to": to, "after": after, "files": [], "heavy": false,
+        "home": false, "task": task })
+}
+
+/// The branches sent to origin, each with the subject of its commit.
+fn sent_there(origin: &std::path::Path) -> Vec<String> {
+    let all = git(
+        origin,
+        &["for-each-ref", "--format=%(refname:short) %(subject)"],
+    );
+    let new = all.lines().filter(|line| !line.starts_with("main "));
+    new.map(str::to_owned).collect()
+}
+
+fn press(preview: &pa_orchestra::contract::route::Preview, machines: &Value) -> Run {
+    let run = json!({ "id": "o1", "planId": "p1", "machines": machines, "seen": preview.seen });
+    serde_json::from_value(run).unwrap()
+}
+
+/// TC-CLOUD-02: the commit a task names is only on another worker's branch: it goes along, and the
+/// part no longer has to stay for it.
+#[tokio::test]
+async fn a_base_only_another_worker_has_goes_with_the_part() {
+    let (root, origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    let base = with_worker(&mut saved, &root, "w1", "Nền", "fix/roster");
+    let mut part = part_for(
+        "j4",
+        "Web",
+        &[],
+        &format!("Làm tiếp từ commit {}.", &base[..8]),
+    );
+    part["home"] = json!(true);
+    part["why"] = json!("Code nền chỉ có trên máy này");
+    let (service, fake, routes) = over_plan(&root, saved, &[part]).await;
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups[0].machine.as_deref(), Some("danh3"));
+    let reason = &preview.groups[0].reason;
+    assert!(!reason.contains("Code nền"), "{reason}");
+    assert_eq!(preview.commits, 2, "the project's one and the base");
+    routes
+        .run(press(&preview, &json!({ "j4": "danh3" })))
+        .await
+        .unwrap();
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 1);
+    let sent = sent_there(&origin);
+    let shown = preview.groups[0].branch.clone().unwrap();
+    assert_eq!(sent, [format!("{shown} of w1")], "that branch and no other");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Another need of this computer is not lifted by a commit that can go along.
+#[tokio::test]
+async fn a_part_that_needs_more_than_a_base_stays() {
+    let (root, _origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    let base = with_worker(&mut saved, &root, "w1", "Nền", "fix/roster");
+    for why in [
+        "Cần khoá .env, commit nền chỉ có ở đây",
+        "Cần điện thoại cắm cáp",
+    ] {
+        let mut part = part_for("j4", "Web", &[], &format!("Từ {base}"));
+        part["home"] = json!(true);
+        part["why"] = json!(why);
+        let (service, _fake, routes) = over_plan(&root, saved.clone(), &[part]).await;
+        let preview = routes.preview(ask("o1")).await.unwrap();
+        assert_eq!(preview.groups[0].machine, None, "{why}");
+        service.shutdown().await;
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A commit that is no secret of this computer proves nothing of the base the reason is about.
+#[tokio::test]
+async fn a_base_is_only_taken_for_sent_when_it_is_the_one_meant() {
+    let why = "Nhánh orchestra/w1 chỉ có trên máy này";
+    let gone = "Nhánh orchestra/khac chỉ có trên máy này";
+    let (root, _origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    let base = with_worker(&mut saved, &root, "w1", "Nền", "fix/roster");
+    let main = git(&root.join("work"), &["rev-parse", "main"]);
+    let named = "Code nền chỉ có trên máy này";
+    let cases = [
+        (gone, main.clone(), None),
+        (gone, base.clone(), None),
+        (named, main.clone(), None),
+        (named, format!("{base}, xem thêm deadbeef99"), None),
+        (why, main, Some("danh3")),
+    ];
+    for (why, task, expected) in cases {
+        let mut part = part_for("j4", "Web", &[], &task);
+        part["home"] = json!(true);
+        part["why"] = json!(why);
+        let (service, _fake, routes) = over_plan(&root, saved.clone(), &[part]).await;
+        let preview = routes.preview(ask("o1")).await.unwrap();
+        let machine = preview.groups[0].machine.as_deref();
+        assert_eq!(machine, expected, "{why}: {task}");
+        assert_eq!(preview.commits, if expected.is_some() { 2 } else { 1 });
+        service.shutdown().await;
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The worker before it has commits too: they do not stand for the base that was named.
+#[tokio::test]
+async fn commits_of_the_part_before_do_not_stand_for_a_base_that_is_missing() {
+    let (root, _origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    with_worker(&mut saved, &root, "w1", "Backend", "fix/roster");
+    let apart = with_worker(&mut saved, &root, "w2", "Nền", "main");
+    git(&root.join("work"), &["branch", "fix-roster", &apart]);
+    let cases = [
+        (
+            "Code nền chỉ có trên máy này".to_owned(),
+            "Tiếp nhánh fix-roster",
+        ),
+        ("Commit abc1234 chỉ có trên máy này".to_owned(), "Làm tiếp"),
+        (format!("Commit {apart} chỉ có trên máy này"), "Làm tiếp"),
+        (
+            "Code nền chỉ có trên máy này".to_owned(),
+            "Tiếp nhánh orchestra/w2",
+        ),
+    ];
+    for (why, task) in cases {
+        let mut second = part_for("j5", "Web", &["j4"], task);
+        second["home"] = json!(true);
+        second["why"] = json!(why);
+        let parts = [part_for("j4", "Backend", &[], "Làm"), second];
+        let (service, _fake, routes) = over_plan(&root, saved.clone(), &parts).await;
+        let preview = routes.preview(ask("o1")).await.unwrap();
+        assert!(preview.groups.iter().all(|g| g.machine.is_none()), "{why}");
+        service.shutdown().await;
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The work goes to a second worker of the name: the base it was promised goes all the same.
+#[tokio::test]
+async fn a_second_worker_still_gets_the_base_the_part_stayed_for() {
+    let (root, _origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    with_worker(&mut saved, &root, "w1", "Backend", "main");
+    let base = with_worker(&mut saved, &root, "w2", "Nền", "fix/roster");
+    git(&root.join("w1"), &["reset", "-q", "--hard", "fix/roster"]);
+    let mut part = part_for("j4", "Backend", &[], "Làm");
+    part["files"] = json!(["src/a.ts"]);
+    let (service, fake, routes) = over_plan(&root, saved, &[part]).await;
+    press_on(&routes, "p1", "j4", "danh3").await;
+    service.shutdown().await;
+    drop((routes, service));
+
+    let service = worker_plan_on(&root, &orchestra.folder, "p2", "j5", "src/b.ts").await;
+    service.shutdown().await;
+    drop(service);
+    let file = root.join("orchestra.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: Value = serde_json::from_str(&text).unwrap();
+    let all = saved["orchestras"].as_array_mut().unwrap();
+    let one = all.iter_mut().find(|one| one["id"] == "o1").unwrap();
+    one["plan"]["parts"][0]["home"] = json!(true);
+    one["plan"]["parts"][0]["why"] = json!("Nhánh orchestra/w2 chỉ có trên máy này");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = started(file).await;
+    service.keep_head(root.join("head")).await.unwrap();
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p2", "j5", "danh3").await;
+    let parts = routes.parts.all();
+    let second = parts.iter().find(|p| p.job_ids == ["j5"]).unwrap();
+    assert_ne!(second.worker.as_deref(), Some("w1"));
+    assert_eq!(second.head, base);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Two lines of work are never joined by the app: the part stays, and it is said why.
+#[tokio::test]
+async fn a_base_that_went_another_way_is_said_and_not_sent() {
+    let (root, origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    let base = with_worker(&mut saved, &root, "w1", "Nền", "main");
+    let part = part_for("j4", "Web", &[], &format!("Nền là {base}"));
+    let (service, _fake, routes) = over_plan(&root, saved, &[part]).await;
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let group = &preview.groups[0];
+    assert_eq!(group.machine, None);
+    assert!(
+        group.reason.contains("rẽ nhau") && group.reason.contains(&base[..8]),
+        "{}",
+        group.reason
+    );
+    // Moved there by hand it is said all the same, and only the project's own commit goes.
+    let there = json!({ "id": "o1", "machines": { "j4": "danh3" } });
+    let preview = routes
+        .preview(serde_json::from_value(there).unwrap())
+        .await
+        .unwrap();
+    assert!(preview.groups[0].reason.contains("rẽ nhau"));
+    assert_eq!(preview.commits, 1);
+    routes
+        .run(press(&preview, &json!({ "j4": "danh3" })))
+        .await
+        .unwrap();
+    routes.follow().await;
+    let sent = sent_there(&origin);
+    assert!(sent.len() == 1 && sent[0].ends_with(" more"), "{sent:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What would be sent changed after it was shown: the press is refused and nothing leaves.
+#[tokio::test]
+async fn a_commit_made_after_the_preview_is_asked_about_again() {
+    let (root, origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    with_worker(&mut saved, &root, "w1", "Backend", "fix/roster");
+    let part = part_for("j4", "Backend", &[], "Làm");
+    let (service, fake, routes) = over_plan(&root, saved, &[part]).await;
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    git(
+        &root.join("w1"),
+        &["commit", "-qm", "later", "--allow-empty"],
+    );
+    let run = press(&preview, &json!({ "j4": "danh3" }));
+    let refused = routes.run(run).await.unwrap_err();
+    assert!(refused.contains("xem lại"), "{refused}");
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 0);
+    assert_eq!(sent_there(&origin), [""; 0]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The part after another one gets the commits of that one's worker, counted once.
+#[tokio::test]
+async fn a_part_takes_along_the_commits_of_the_one_it_follows() {
+    let (root, origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    with_worker(&mut saved, &root, "w1", "Backend", "fix/roster");
+    let parts = [
+        part_for("j4", "Backend", &[], "Làm"),
+        part_for("j5", "Web", &["j4"], "Làm tiếp"),
+    ];
+    let (service, fake, routes) = over_plan(&root, saved, &parts).await;
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.commits, 2, "the project's one and the worker's one");
+    let both = json!({ "j4": "danh3", "j5": "danh3" });
+    routes.run(press(&preview, &both)).await.unwrap();
+    routes.follow().await;
+    finish_with_notes(&fake);
+    routes.follow().await;
+    routes.follow().await;
+    let sent = sent_there(&origin);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent.iter().all(|one| one.ends_with(" of w1")), "{sent:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The press gave the work to a second worker of the name: the first one's commits are not its.
+#[tokio::test]
+async fn a_second_worker_does_not_take_the_commits_of_the_first() {
+    let (root, origin, orchestra) = project();
+    let mut saved = planned(&orchestra.folder);
+    with_worker(&mut saved, &root, "w1", "Backend", "fix/roster");
+    let mut part = part_for("j4", "Backend", &[], "Làm");
+    part["files"] = json!(["src/a.ts"]);
+    let (service, fake, routes) = over_plan(&root, saved, &[part]).await;
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let run = press(&preview, &json!({ "j4": "danh3" }));
+    routes.run(run).await.unwrap();
+    routes.follow().await;
+    let first = last_task(&fake);
+    service.shutdown().await;
+    drop((routes, service));
+
+    let service = worker_plan_on(&root, &orchestra.folder, "p2", "j5", "src/b.ts").await;
+    service.shutdown().await;
+    drop(service);
+    // And one for somebody else, after it.
+    let file = root.join("orchestra.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: Value = serde_json::from_str(&text).unwrap();
+    let all = saved["orchestras"].as_array_mut().unwrap();
+    let one = all.iter_mut().find(|one| one["id"] == "o1").unwrap();
+    let next = part_for("j6", "Web", &["j5"], "Làm tiếp");
+    // One more needs a base only this computer has: what was shown for it is what goes.
+    let mut needs = part_for("j7", "Nền", &["j5"], "Làm tiếp");
+    needs["home"] = json!(true);
+    needs["why"] = json!("Code nền chỉ có trên máy này");
+    let parts = one["plan"]["parts"].as_array_mut().unwrap();
+    parts.extend([next, needs]);
+    for id in ["j6", "j7"] {
+        let job = json!({ "id": id, "title": id, "after": ["j5"], "state": "wait", "tail": [] });
+        one["jobs"].as_array_mut().unwrap().push(job);
+    }
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = started(file).await;
+    service.keep_head(root.join("head")).await.unwrap();
+    held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": "p2",
+        "machines": { "j5": "danh3", "j6": "danh3", "j7": "danh3" }, "seen": preview.seen }));
+    routes.run(run.unwrap()).await.unwrap();
+    let parts = routes.parts.all();
+    let of = |job: &str| parts.iter().find(|p| p.job_ids == [job]).unwrap();
+    assert_ne!(of("j5").worker.as_deref(), Some("w1"));
+    let head = git(&root.join("work"), &["rev-parse", "HEAD"]);
+    assert_eq!((&of("j5").head, &of("j6").head), (&head, &head));
+    let shown = git(&root.join("w1"), &["rev-parse", "HEAD"]);
+    assert_eq!(of("j7").head, shown);
+    assert!(of("j7").listed.contains(&of("j7").branch));
+    routes.follow().await;
+    let sent = sent_there(&origin);
+    let theirs = sent.iter().find(|one| one.contains("p2")).unwrap();
+    assert!(theirs.ends_with(" more"), "{sent:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// TC-CLOUD-03: the card of a part whose session rests asks, with the session's last words.
+#[tokio::test]
+async fn the_card_of_a_session_at_rest_waits_for_an_answer() {
+    let (root, service, fake, routes) = chain(&[("j4", "Backend", &[])]).await;
+    let said = json!({ "type": "assistant", "message": { "stop_reason": "end_turn",
+        "content": [{ "type": "text", "text": "Đang chờ commit nền." }] } });
+    *held(&fake.text) = format!("{said}\n");
+    routes.follow().await;
+    routes.follow().await;
+    assert_eq!(state_of(&service, "j4"), "ask");
+    let card = service.orchestra("o1").unwrap().jobs.remove(0);
+    assert!(card.reason.unwrap().contains("Đang chờ commit nền."));
+    let news = service.changes();
+    routes.follow().await;
+    assert!(!news.has_changed().unwrap(), "told once");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A plan from above that stays only for a base nobody can name still runs here by itself; with the
+/// base named it goes to a machine.
+#[tokio::test]
+async fn a_plan_that_stays_for_its_base_never_waits_for_a_machine() {
+    for named in [false, true] {
+        let (root, _origin, orchestra) = project();
+        let mut saved = planned(&orchestra.folder);
+        saved["orchestras"][0]["mode"] = json!("cloud");
+        let base = with_worker(&mut saved, &root, "w1", "Nền", "fix/roster");
+        let task = if named { base.as_str() } else { "Làm tiếp" };
+        let mut part = part_for("j4", "Web", &[], task);
+        part["home"] = json!(true);
+        part["why"] = json!("Code nền chỉ có trên máy này");
+        let (service, _fake, routes) = over_plan(&root, saved, &[part]).await;
+        asks_for_branches(&service).await;
+        assert_eq!(routes.run_below("o1", None).await, None);
+        let after = service.orchestra("o1").unwrap();
+        assert!(after.plan.is_none(), "it was pressed");
+        let machine = after.jobs[0].machine.as_deref();
+        assert_eq!(machine, named.then_some("danh3"));
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
