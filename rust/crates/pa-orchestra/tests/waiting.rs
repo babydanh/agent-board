@@ -586,3 +586,56 @@ fn a_project_is_never_said_to_wait_for_a_place() {
     mark_begun(&mut all, 60 * MINUTE);
     assert_eq!(all[0].view().jobs[0].state, JobState::Run);
 }
+
+/// TC-WAIT-21: a word the user sent just before the app closed is no order to go on.
+#[test]
+fn work_cut_off_goes_on_first_when_the_user_had_just_written() {
+    let mut c = at_work("w1", &json!({}));
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+    feed(&mut c, 1, &init, 2);
+    c.send("Sao rồi?", None, 3).unwrap();
+    // As the app does when it closes.
+    c.hold_questions();
+    c.halt(4);
+    let saved = serde_json::to_string(&c.saved()).unwrap();
+    let back = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    // Closed once more before it got a place: it is told so once.
+    let saved = serde_json::to_string(&back.saved()).unwrap();
+    let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    let told = written(&seat(std::slice::from_mut(&mut back), 1, 5)[0].1);
+    assert_eq!(told.matches("App đã đóng giữa chừng").count(), 1, "{told}");
+    assert!(told.find("App đã đóng") < told.find("Sao rồi?"), "{told}");
+}
+
+/// TC-WAIT-22: work that no program had yet is given, not gone on with.
+#[test]
+fn work_that_never_reached_a_program_is_not_said_to_be_cut_off() {
+    let c = without_a_place("w1", &json!({}));
+    let mut back = Conductor::restore(c.saved());
+    let told = written(&seat(std::slice::from_mut(&mut back), 1, 5)[0].1);
+    assert!(
+        told.contains("việc w1") && !told.contains("App đã đóng"),
+        "{told}"
+    );
+}
+
+/// TC-WAIT-23: what the user stopped is no report, though the app was closed since.
+#[test]
+fn work_the_user_stopped_stays_stopped_over_a_restart() {
+    let mut c = at_work("w1", &json!({}));
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+    feed(&mut c, 1, &init, 2);
+    c.stop(3);
+    let saved = serde_json::to_string(&c.saved()).unwrap();
+    let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    let told = seat(std::slice::from_mut(&mut back), 1, 4);
+    assert!(
+        !written(&told.into_iter().flat_map(|(_, e)| e).collect::<Vec<_>>())
+            .contains("làm tiếp việc")
+    );
+    let g = started(&back.send("Chào", None, 5).unwrap()).unwrap_or(1);
+    feed(&mut back, g, &say("Dạ"), 6);
+    feed(&mut back, g, &result(), 7);
+    let (_, report) = back.finished_work().unwrap();
+    assert!(report.is_err(), "{report:?}");
+}

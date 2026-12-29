@@ -86,6 +86,9 @@ pub struct Work {
     /// goes on, and then reports.
     #[serde(skip)]
     broken: bool,
+    /// The user stopped it: it never reports, also not after a restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stopped: bool,
     /// Its steps, as the worker marked them last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) steps: Vec<Step>,
@@ -372,6 +375,19 @@ pub struct Due {
 }
 
 impl Work {
+    fn is_broken(&self) -> bool {
+        self.broken || self.stopped
+    }
+
+    /// Whether its session is to be told to go on with it, before the `lines` that wait, as the
+    /// close of the app cut it off: not when these give it that work, or say so already.
+    pub(super) fn is_cut_off(&self, lines: &[String]) -> bool {
+        let quoted = json!(self.text).to_string();
+        let given = &quoted[1..quoted.len() - 1];
+        let told = |line: &String| line.contains(given) || line.contains(super::GO_ON);
+        !self.stopped && !lines.iter().any(told)
+    }
+
     /// What the one above asked for.
     pub(crate) fn text(&self) -> &str {
         &self.text
@@ -494,6 +510,7 @@ impl Conductor {
                 head: terms.head,
                 look: String::new(),
                 broken: false,
+                stopped: false,
                 steps: Vec::new(),
                 proofs: Vec::new(),
                 done: terms.done,
@@ -607,7 +624,7 @@ impl Conductor {
         let same_proof = work.check.is_empty() || work.check == doing.check;
         // Heavy work beside heavy work of others only when this one has the turn already.
         let turn = !work.heavy || doing.jobs().any(|one| one.heavy);
-        if work.join.is_empty() || doing.broken || !same_proof || !turn {
+        if work.join.is_empty() || doing.is_broken() || !same_proof || !turn {
             return Err(Box::new(work));
         }
         let words = if work.join == "urgent" { URGENT } else { ADDED };
@@ -836,7 +853,7 @@ impl Conductor {
                 return None;
             }
             let work = self.doing.as_ref()?;
-            if work.done.is_empty() || work.asked_again || work.broken {
+            if work.done.is_empty() || work.asked_again || work.is_broken() {
                 return None;
             }
             let unseen = !work.check.is_empty() && self.watch.code.is_none();
@@ -869,7 +886,7 @@ impl Conductor {
         }
         let mut report = self
             .last_words()
-            .filter(|_| !work.broken)
+            .filter(|_| !work.is_broken())
             .ok_or_else(|| STOPPED.to_owned());
         if let Ok(words) = &report {
             let said = self.chat.back().map_or(0, |item| item.at);
@@ -935,6 +952,13 @@ impl Conductor {
     pub(super) fn work_broken(&mut self) {
         if let Some(work) = &mut self.doing {
             work.broken = true;
+        }
+    }
+
+    /// The user stopped it: whatever is said later is no report of it.
+    pub(super) fn work_stopped(&mut self) {
+        if let Some(work) = &mut self.doing {
+            work.stopped = true;
         }
     }
 

@@ -861,9 +861,13 @@ impl Conductor {
         // Cut off in its work: it goes on by itself, unless what it waits for wakes it.
         let mut queued = queued;
         let cut = saved.doing.is_some() && queued.is_empty();
-        if cut && saved.session.is_some() && saved.news.is_empty() && jobs.iter().all(Entry::over) {
+        let work = saved.doing.as_ref();
+        let goes_on = work.is_some_and(|work| work.is_cut_off(&queued)) && saved.news.is_empty();
+        if goes_on && saved.session.is_some() && jobs.iter().all(Entry::over) {
             let words = json!({ "role": "user", "content": GO_ON });
-            queued.push(json!({ "type": "user", "message": words }).to_string());
+            let line = json!({ "type": "user", "message": words }).to_string();
+            // First: a word of the user that waits is no order to go on.
+            queued.insert(0, line);
         }
         let lost = cut && saved.session.is_none();
         Self {
@@ -1599,7 +1603,7 @@ impl Conductor {
         // What the user stopped needs a new press.
         self.forget_consent();
         self.held.clear();
-        self.work_broken();
+        self.work_stopped();
         self.news.clear();
         self.queued.clear();
         // What waits for a machine elsewhere must not start after this.
