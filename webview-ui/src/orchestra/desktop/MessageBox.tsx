@@ -8,12 +8,17 @@ import { useClient } from '../hooks.js';
 import { savesOf, takeImages } from './images.js';
 
 /** Images pasted or dropped: nothing to see until one comes. */
-export default function MessageBox({ orchestra: { id }, jobId }: MessageBoxProps) {
+export default function MessageBox({
+  orchestra: { id },
+  jobId,
+}: {
+  orchestra: Pick<MessageBoxProps['orchestra'], 'id'>;
+  jobId?: string;
+}) {
   const saves = savesOf(useClient());
   const mark = useRef<HTMLSpanElement>(null);
-  const { saving, error } = useSyncExternalStore(saves.subscribe, () =>
-    saves.state(draftKey(id, jobId)),
-  );
+  const state = () => saves.state(draftKey(id, jobId));
+  const { saving, error } = useSyncExternalStore(saves.subscribe, state, state);
   useEffect(
     () => takeImages(mark.current!.closest('form')!, saves, { id, jobId }),
     [saves, id, jobId],

@@ -8,9 +8,11 @@ import type {
   OrchestraProof,
 } from '../../../../core/src/orchestra.js';
 import { draftKey } from '../../orchestra/client.js';
+import MessageBox from '../../orchestra/desktop/MessageBox.js';
 import { useClient, useOrchestra, useTopic } from '../../orchestra/hooks.js';
 import { Icon } from '../components/Icon.js';
 import { type PartDetail, partKey } from './factory.js';
+import { calledOf } from './knows.js';
 import { Place } from './Place.js';
 import { plain } from './plain.js';
 import { StateIcon } from './StateIcon.js';
@@ -163,9 +165,22 @@ function Files({ detail, now, readOnly }: Pick<Props, 'detail' | 'now' | 'readOn
   );
 }
 
-function Where({ detail: { job, folder, machine, who, model } }: Pick<Props, 'detail'>) {
+/** Who has it, what they know and whether they are free. */
+function Who({ detail: { who = '', worker, stands } }: Pick<Props, 'detail'>) {
+  const { main, aside } = worker ? calledOf(worker) : { main: who };
+  return (
+    <>
+      <b>{main}</b>
+      {aside && <span className="cv-knows">{aside}</span>}
+      {stands && <small>{stands}</small>}
+    </>
+  );
+}
+
+function Where({ detail }: Pick<Props, 'detail'>) {
+  const { job, folder, machine, who, model } = detail;
   const rows: [string, ReactNode][] = [
-    ['Thợ', who],
+    ['Thợ', who && <Who detail={detail} />],
     [
       'Máy',
       machine !== undefined && (
@@ -277,6 +292,7 @@ function SayBox({ detail: { ref, worker, project } }: Pick<Props, 'detail'>) {
       <button type="submit" className="cv-fx-send" disabled={!draft?.text.trim() || draft.busy}>
         {draft?.busy ? 'Đang gửi…' : 'Gửi'}
       </button>
+      <MessageBox orchestra={{ id }} jobId={jobId} />
     </form>
   );
 }

@@ -3019,6 +3019,10 @@ async fn a_workers_cmd_opens_after_its_turn_and_work_in_it_is_reported() {
     assert_eq!(cmds.len(), 1, "the same one all along");
     let narrow = |arg: &String| arg == "--setting-sources";
     assert!(cmds[0].args.iter().any(narrow), "{:?}", cmds[0].args);
+    // TC-SCREEN-33: what it is told is in a file, or a long notebook would keep the cmd shut.
+    let told = value_after(&json!(cmds[0].args), "--append-system-prompt-file");
+    let told = std::fs::read_to_string(told.unwrap()).unwrap();
+    assert!(told.contains("Your name in the app: Web."), "{told}");
     assert!(!cmds[0].ended.load(Ordering::Relaxed), "it stays open");
     lab.end().await;
     assert!(cmds[0].ended.load(Ordering::Relaxed));

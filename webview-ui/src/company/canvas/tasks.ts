@@ -409,19 +409,17 @@ export const wordsOf = (state: JobState) => JOB_WORDS[state];
 /** What stands in the bar of a terminal: an icon and a word or two. */
 export function markOf(one: Orchestra, given: Given | undefined, job?: OrchestraJob): Mark {
   if (job) return { state: job.state, words: JOB_WORDS[job.state] };
-  if (asks(one) || one.plan) return { state: 'ask', words: JOB_WORDS.ask };
+  const isWorker = one.role === 'worker';
+  if (asks(one) || one.plan) return { state: 'ask', words: isWorker ? 'Chờ bạn' : JOB_WORDS.ask };
   if (one.state === 'error' || one.state === 'signed_out')
     return { state: 'failed', words: JOB_WORDS.failed };
   if (one.state === 'running')
     return { state: 'run', words: `${JOB_WORDS.run}${steps(given?.now)}` };
   if (one.queued) return { state: 'wait', words: 'Chờ lượt' };
-  if (one.role !== 'worker' && one.jobs.some(isOn)) return { state: 'run', words: 'Chờ thợ' };
-  if (one.role === 'worker' && given?.next) return { state: 'wait', words: JOB_WORDS.wait };
-  const off = one.asleep === true;
-  const last = one.role === 'worker' ? given?.last?.state : undefined;
-  if (last === 'failed') return { state: 'failed', words: JOB_WORDS.failed };
-  if (last !== undefined)
-    return { state: last, words: off && last === 'done' ? 'Xong' : JOB_WORDS[last] };
-  if (one.role === 'worker') return { state: 'rest', words: 'Chưa có việc' };
-  return { state: 'rest', words: off ? 'Đang ngủ' : 'Rảnh' };
+  if (!isWorker && one.jobs.some(isOn)) return { state: 'run', words: 'Chờ thợ' };
+  if (!isWorker) return { state: 'rest', words: one.asleep === true ? 'Đang ngủ' : 'Rảnh' };
+  if (given?.next) return { state: 'wait', words: JOB_WORDS.wait };
+  // Free, however its last part ended: the sign keeps that, the line below names the part.
+  const last = given?.last?.state ?? 'rest';
+  return { state: last, words: last === 'failed' ? 'Rảnh, vừa hỏng' : 'Rảnh' };
 }

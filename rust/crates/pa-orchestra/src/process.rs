@@ -5,7 +5,7 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -156,7 +156,7 @@ impl Handle {
     pub fn on_screen(
         generation: u64,
         launch: Launch,
-        (screens, conductor): (Arc<dyn Screens>, String),
+        (screens, conductor, words): (Arc<dyn Screens>, String, PathBuf),
         home: PathBuf,
         previous: Option<JoinHandle<()>>,
         on_event: impl Fn(Event<'_>) + Send + Sync + 'static,
@@ -178,7 +178,11 @@ impl Handle {
                     .is_ok_and(|text| accepts_full_rights(&text));
             let follower = Follower::new(home, folder.clone(), launch.resume.is_some());
             let gives_way = launch.gives_way;
-            let start = match screen_start(launch, folder, accepted) {
+            let told = format!("{}{}", launch.prompt, launch.added);
+            let start = put_words(&words, told)
+                .await
+                .and_then(|path| screen_start(launch, folder, accepted, &path));
+            let start = match start {
                 Ok(start) => start,
                 Err(error) => return on_event(Event::Exited(&error.to_string())),
             };
@@ -242,6 +246,10 @@ async fn turn_comes(previous: Option<JoinHandle<()>>, killed: &mut oneshot::Rece
     matches!(killed.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
+/// Takes the instructions from a file.
+const WORDS_FILE: &str = "--append-system-prompt-file";
+/// Of the user's settings; it cannot run in a terminal that is given a login.
+const CODE_MODE: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
 /// The user's word to Claude Code that they know what a terminal with full rights is.
 const FULL_RIGHTS_KNOWN: &str = "skipDangerousModePermissionPrompt";
 
@@ -250,14 +258,22 @@ fn accepts_full_rights(settings: &[u8]) -> bool {
         .is_ok_and(|settings| settings[FULL_RIGHTS_KNOWN] == true)
 }
 
+/// Writes what a program is told where it reads it; returns the path for its command line.
+async fn put_words(file: &Path, told: String) -> io::Result<String> {
+    let path = file.to_path_buf();
+    let put = tokio::task::spawn_blocking(move || store::put(&path, &told));
+    put.await.map_err(io::Error::other).flatten()?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
 /// Claude Code as the user starts it, with the app's rules. `accepted`: a start that leaves the
 /// user's settings out still knows they accepted full rights, or it would ask at every opening.
-fn screen_start(launch: Launch, folder: String, accepted: bool) -> io::Result<Start> {
+/// `words`: the file that holds what it is told, for a command line may not be as long as that is.
+fn screen_start(launch: Launch, folder: String, accepted: bool, words: &str) -> io::Result<Start> {
     let Program::Claude { program, account } = launch.program else {
         return Err(io::Error::other(NO_PROGRAM));
     };
     let resume = launch.resume.as_deref();
-    let prompt = format!("{}{}", launch.prompt, launch.added);
     let mut denied: Vec<&str> = launch
         .denied
         .iter()
@@ -272,10 +288,19 @@ fn screen_start(launch: Launch, folder: String, accepted: bool) -> io::Result<St
     let denied = denied.join(",");
     let tools = launch.tools.as_deref();
     let mut settings = guard_settings(launch.asks);
+    // It would start itself again without it, as a child whose files the app does not follow.
+    settings["env"] = json!({ CODE_MODE: "0" });
     if accepted {
         settings[FULL_RIGHTS_KNOWN] = json!(true);
     }
-    let mut args = shared_arguments(resume, tools, &prompt, Some(&denied), launch.asks, settings)?;
+    let mut args = shared_arguments(
+        resume,
+        tools,
+        [WORDS_FILE, words],
+        Some(&denied),
+        launch.asks,
+        settings,
+    )?;
     args.extend(launch.extra_args);
     if launch.narrow.is_some() {
         args.extend(NARROW_FLAGS.map(str::to_owned));
@@ -487,7 +512,12 @@ fn arguments(
     let mut args: Vec<String> = streams.map(str::to_owned).into();
     let settings = guard_settings(true);
     args.extend(shared_arguments(
-        resume, tools, prompt, denied, true, settings,
+        resume,
+        tools,
+        ["--append-system-prompt", prompt],
+        denied,
+        true,
+        settings,
     )?);
     Ok(args)
 }
@@ -498,7 +528,7 @@ fn arguments(
 fn shared_arguments(
     resume: Option<&str>,
     tools: Option<&[String]>,
-    prompt: &str,
+    told: [&str; 2],
     denied: Option<&str>,
     asks: bool,
     mut settings: serde_json::Value,
@@ -521,8 +551,8 @@ fn shared_arguments(
         if asks { "default" } else { "bypassPermissions" },
         "--settings",
         &settings,
-        "--append-system-prompt",
-        prompt,
+        told[0],
+        told[1],
         // Else a session taken up again keeps the words of its first start: what the user forbade
         // or a notebook learned since would never reach it.
         "--system-prompt-snapshot",
@@ -747,8 +777,8 @@ mod tests {
             asks,
             gives_way: false,
         };
-        let start =
-            screen_start(launch, "C:/w".to_owned(), false).unwrap_or_else(|why| panic!("{why}"));
+        let start = screen_start(launch, "C:/w".to_owned(), false, "C:/app/words-o1.md")
+            .unwrap_or_else(|why| panic!("{why}"));
         // A terminal looks for exactly this name on the PATH.
         let named = format!("claude{}", std::env::consts::EXE_SUFFIX);
         assert_eq!(start.program, named);
@@ -757,10 +787,14 @@ mod tests {
         assert!(has(["--permission-mode", mode]) && has(["--resume", "s1"]));
         // The app would know nothing of a subagent started there.
         assert!(has(["--disallowed-tools", "Bash,Edit,Agent,Task"]) && has(["--model", "opus"]));
-        assert!(has(["--append-system-prompt", "Bạn là Tổng"]));
+        // TC-SCREEN-33: Windows takes no command line above 32,767 characters, and notes grow.
+        assert!(has(["--append-system-prompt-file", "C:/app/words-o1.md"]));
+        assert!(!start.args.iter().any(|arg| arg.contains("Bạn là Tổng")));
         let at = start.args.iter().position(|arg| arg == "--settings");
         let given: Value =
             serde_json::from_str(&start.args[at.unwrap_or(0) + 1]).unwrap_or_default();
+        // TC-SCREEN-31: else it starts itself again as a child, and the app follows the wrong one.
+        assert_eq!(given["env"][CODE_MODE], "0");
         let (given, all) = (&given["permissions"], &guard_settings(true)["permissions"]);
         assert_eq!(given["deny"], all["deny"]);
         assert_eq!(given["ask"] == all["ask"], asks);
@@ -801,7 +835,7 @@ mod tests {
                 asks: false,
                 gives_way: false,
             };
-            let start = screen_start(launch, "/w".to_owned(), accepted)
+            let start = screen_start(launch, "/w".to_owned(), accepted, "/app/words-o1.md")
                 .unwrap_or_else(|why| panic!("{why}"));
             assert!(start.args.windows(2).any(|flags| flags == NARROW_FLAGS));
             let has = |pair: [&str; 2]| start.args.windows(2).any(|two| two == pair);

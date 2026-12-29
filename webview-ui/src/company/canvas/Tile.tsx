@@ -25,6 +25,7 @@ import type {
 } from '../../../../core/src/orchestra.js';
 import { Ask } from '../../orchestra/Ask.js';
 import { draftKey } from '../../orchestra/client.js';
+import MessageBox from '../../orchestra/desktop/MessageBox.js';
 import { useClient, useOrchestra } from '../../orchestra/hooks.js';
 import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
@@ -368,6 +369,7 @@ function WriteBox({ id, jobId, name, placeholder, prompt }: WriteProps) {
         </button>
       )}
       {draft?.error && <p role="alert">{draft.error}</p>}
+      <MessageBox orchestra={{ id }} jobId={jobId} />
     </form>
   );
 }
@@ -672,6 +674,7 @@ export const Tile = memo(function Tile(props: Props) {
   const { asked, answered, onAnswer, given, found, tasks, onFind, timing } = props;
   const wide = scale !== undefined;
   const { job } = face;
+  const { main, aside } = face.called ?? { main: face.name };
   const role = roleOf(face, orchestra);
   const mark = markOf(orchestra, given, job);
   const rests = !job && atRest(orchestra);
@@ -749,7 +752,9 @@ export const Tile = memo(function Tile(props: Props) {
         if (hasScreen) void screen.ask();
       }}
       data-screen={screen.seen}
-      aria-label={[face.name, face.stateLabel].join(', ')}
+      aria-label={[main, aside, orchestra.role === 'worker' ? mark.words : face.stateLabel]
+        .filter(Boolean)
+        .join(', ')}
       data-mood={face.mood}
       data-head={face.head}
       data-asks={job?.consent !== undefined || face.mood === 'waiting' || asked !== undefined}
@@ -774,7 +779,12 @@ export const Tile = memo(function Tile(props: Props) {
         </em>
         {!framed && (
           <>
-            <b title={job?.task}>{face.name}</b>
+            <b title={job?.task ?? (aside && main)}>{main}</b>
+            {aside && (
+              <span className="cv-knows" title={aside}>
+                {aside}
+              </span>
+            )}
           </>
         )}
         <span className="cv-tile-mark">
@@ -788,7 +798,7 @@ export const Tile = memo(function Tile(props: Props) {
         <span className="cv-tile-tools">
           {goes && (
             <span role="status" className="sr-only">
-              {leaving && `Sẽ xoá ${face.name} sau ${UNDO_MS / 1000} giây`}
+              {leaving && `Sẽ xoá ${main} sau ${UNDO_MS / 1000} giây`}
             </span>
           )}
           {leaving && (
@@ -805,7 +815,7 @@ export const Tile = memo(function Tile(props: Props) {
               type="button"
               className="cv-tile-remove"
               title="Xoá thợ khỏi canvas, tệp và nhánh vẫn còn"
-              aria-label={`Xoá ${face.name}`}
+              aria-label={`Xoá ${main}`}
               data-failed={mark.state === 'failed'}
               onClick={() => swap(leave.start, '.cv-tile-undo')}
             >
@@ -833,7 +843,7 @@ export const Tile = memo(function Tile(props: Props) {
               type="button"
               className="cv-tile-remove"
               title="Xoá khỏi danh sách, tệp và nhánh vẫn còn"
-              aria-label={`Xoá ${face.name}`}
+              aria-label={`Xoá ${main}`}
               data-failed={job.state === 'failed'}
               onClick={() => void act('forget')}
             >
@@ -858,7 +868,7 @@ export const Tile = memo(function Tile(props: Props) {
           <button
             type="button"
             title="Chi tiết"
-            aria-label={`Chi tiết ${face.name}`}
+            aria-label={`Chi tiết ${main}`}
             onClick={() => onOpen(face)}
           >
             <Icon name="info" />
@@ -876,7 +886,7 @@ export const Tile = memo(function Tile(props: Props) {
           <button
             type="button"
             title={wide ? 'Thu lại' : 'Mở rộng'}
-            aria-label={`${wide ? 'Thu lại' : 'Mở rộng'} ${face.name}`}
+            aria-label={`${wide ? 'Thu lại' : 'Mở rộng'} ${main}`}
             onClick={onWide}
           >
             <Icon name={wide ? 'minimize' : 'maximize'} />

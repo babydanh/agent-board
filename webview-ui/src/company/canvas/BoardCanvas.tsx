@@ -70,7 +70,7 @@ import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
 import { RestRow } from './RestRow.js';
 import { atRest } from './roles.js';
-import { givenTo, progressWords, tally, type Task, taskGroups, timingOf } from './tasks.js';
+import { givenTo, markOf, progressWords, tally, type Task, taskGroups, timingOf } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -769,6 +769,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
           key={item.key}
           face={item.face}
           progress={progressOf(tasks.get(subject.id))}
+          stands={
+            conductor?.role === 'worker'
+              ? markOf(conductor, givenTo(props.orchestras, conductor.id)).words
+              : undefined
+          }
           box={box}
           readOnly={props.readOnly}
           onOpen={openFace}
@@ -844,7 +849,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       hue: wireHue.get(edge.to) ?? 0,
       project: edge.from === projectKey(group.id),
     }));
-  const drawRow = ({ key, lead, count }: RestedRow) => {
+  const drawRow = ({ key, lead, crew }: RestedRow) => {
     const box = layout.items.get(key);
     if (box === undefined) return null;
     return (
@@ -855,7 +860,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hues.get(lead) } as CSSProperties}
       >
         <RestRow
-          count={count}
+          crew={crew}
           open={unfolded.has(key)}
           lead={faces.get(lead)?.name ?? ''}
           box={box}

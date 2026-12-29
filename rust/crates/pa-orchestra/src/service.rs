@@ -1549,7 +1549,8 @@ impl Service {
         let previous = state.processes.remove(id).map(Handle::into_task);
         let service = Arc::clone(self);
         let id = id.to_owned();
-        let place = screens.map(|screens| (screens, id.clone()));
+        let words = self.beside(&format!("words-{id}.md"));
+        let place = screens.map(|screens| (screens, id.clone(), words));
         let on_event = move |event: Event<'_>| service.on_event(&id, generation, &event);
         Some(match (place, home) {
             (Some(place), Some(home)) => {

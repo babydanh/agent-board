@@ -3,6 +3,7 @@
 
 import type { LayoutItem } from './canvasLayout.js';
 import type { CanvasItem } from './canvasModel.js';
+import type { Called } from './knows.js';
 
 export interface Rest {
   /** The conductors with nothing to do. */
@@ -16,7 +17,7 @@ export interface Rest {
 export interface RestedRow {
   key: string;
   lead: string;
-  count: number;
+  crew: Called[];
 }
 export interface Drawn {
   item: CanvasItem;
@@ -88,7 +89,10 @@ export const inOrder = (
 ): (Drawn | { row: RestedRow })[] =>
   items.flatMap((item) => {
     const { busy, idle } = crewOf(item, resting);
-    const row = { key: restKey(item.key), lead: item.key, count: idle.length };
+    const crew = idle.flatMap((one) =>
+      one.kind === 'face' ? [one.face.called ?? { main: one.face.name }] : [],
+    );
+    const row = { key: restKey(item.key), lead: item.key, crew };
     return [
       { item, depth },
       ...inOrder(busy, resting, depth + 1),
