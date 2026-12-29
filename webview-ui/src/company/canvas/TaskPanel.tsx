@@ -17,10 +17,12 @@ const SECONDS = 0.3;
 interface Props {
   orchestras: readonly Orchestra[];
   /** Brings the tile of who has the work into sight; `under` is the tile it hangs from. */
-  onFind: (at: string, under: string) => void;
+  onFind: (task: Task, under: string) => void;
   onClose: () => void;
   /** Takes work that is over from the list; without `jobId` all of it. Not on a shared link. */
   onForget?: (id: string, jobId?: string) => void;
+  /** Stops work that has not begun. */
+  onDrop?: (id: string, jobId: string) => void;
 }
 
 const isOver = ({ state }: Task) => state === 'done' || state === 'failed' || state === 'stopped';
@@ -50,11 +52,11 @@ function useGlide(order: string) {
   return list;
 }
 
-type RowProps = { task: Task; group: TaskGroup } & Pick<Props, 'onFind' | 'onForget'>;
+type RowProps = { task: Task; group: TaskGroup } & Pick<Props, 'onFind' | 'onForget' | 'onDrop'>;
 
-function Row({ task, group, onFind, onForget }: RowProps) {
+function Row({ task, group, onFind, onForget, onDrop }: RowProps) {
   const { state, title, note, steps, done, total } = task;
-  const find = () => onFind(task.at, conductorFaceId(group.id));
+  const find = () => onFind(task, conductorFaceId(group.id));
   const head = (
     <>
       <StateIcon state={state} label={wordsOf(state)} />
@@ -104,11 +106,22 @@ function Row({ task, group, onFind, onForget }: RowProps) {
           <Icon name="close" />
         </button>
       )}
+      {onDrop && state === 'wait' && (
+        <button
+          type="button"
+          className="cv-task-forget"
+          title="Bỏ việc đang chờ này, chưa ai làm nó"
+          aria-label={`Bỏ ${title}`}
+          onClick={() => onDrop(group.id, task.jobId)}
+        >
+          <Icon name="close" />
+        </button>
+      )}
     </div>
   );
 }
 
-export function TaskPanel({ orchestras, onFind, onClose, onForget }: Props) {
+export function TaskPanel({ orchestras, onFind, onClose, onForget, onDrop }: Props) {
   const groups = useMemo(() => taskGroups(orchestras), [orchestras]);
   const [chosen, setChosen] = useState('');
   // The one that was chosen may have nothing left to show.
@@ -169,7 +182,7 @@ export function TaskPanel({ orchestras, onFind, onClose, onForget }: Props) {
               )}
             </h3>
             {group.tasks.map((task) => (
-              <Row key={task.jobId} {...{ task, group, onFind, onForget }} />
+              <Row key={task.jobId} {...{ task, group, onFind, onForget, onDrop }} />
             ))}
           </section>
         ))}

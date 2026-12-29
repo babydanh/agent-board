@@ -82,8 +82,9 @@ fn work(out: &mut String, one: &Conductor, crew: &[&Conductor]) -> std::fmt::Res
         let why = why(job, &jobs).map_or_else(String::new, |why| format!(", {why}"));
         writeln!(
             out,
-            "- Phần \"{}\": {}{why}",
+            "- Phần \"{}\" ({}): {}{why}",
             job.title,
+            job.id,
             job_word(job.state)
         )?;
     }
@@ -185,10 +186,10 @@ mod tests {
         let mut out = String::new();
         work(&mut out, &one, &[]).unwrap();
         for line in [
-            "- Phần \"Máy chủ\": đang làm\n",
-            "- Phần \"Web\": chờ, sau «Máy chủ»\n",
-            "- Phần \"Quay phim\": chờ, máy đang chạy việc nặng\n",
-            "- Phần \"Vẽ\": hỏng, Không có commit mới\n",
+            "- Phần \"Máy chủ\" (j1): đang làm\n",
+            "- Phần \"Web\" (j2): chờ, sau «Máy chủ»\n",
+            "- Phần \"Quay phim\" (j3): chờ, máy đang chạy việc nặng\n",
+            "- Phần \"Vẽ\" (j4): hỏng, Không có commit mới\n",
             "- Chờ người dùng trả lời ở trang «Mẫu Nhân sự»: Lấy A hay B?\n",
         ] {
             assert!(out.contains(line), "{line}{out}");

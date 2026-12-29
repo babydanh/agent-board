@@ -9,6 +9,8 @@ const NOT_RUNNING: &str = "Việc này không chạy";
 const NOT_STOPPED: &str = "Chỉ làm tiếp việc đã dừng hoặc lỗi";
 const NOT_OVER: &str = "Việc chưa xong thì chưa xoá được: dừng nó trước";
 const STOP_REFUSED: &str = "Không dừng được việc";
+const NOT_DROPPED: &str = "Chỉ bỏ được phần đang chờ, hỏng hoặc đã dừng";
+const SAME_TITLE: &str = "Nhiều phần trùng tên: gọi bằng mã trong ngoặc mà read_work ghi";
 /// Starts the `request_id` of a stop, so its refusal is told from other answers.
 const STOP_PREFIX: &str = "stop-";
 const MAX_TASK: usize = 100;
@@ -76,6 +78,34 @@ impl Conductor {
             return Err(NOT_OVER);
         }
         self.keep_jobs(|job| !job.over() || id.is_some_and(|id| job.wire.id != id));
+        self.changed();
+        Ok(Vec::new())
+    }
+
+    /// The conductor takes back a part of its own, by its id or its title: one that waits stops,
+    /// one that failed or was stopped leaves the list.
+    ///
+    /// # Errors
+    /// There is no such part, several have that title, or it is under way or done.
+    pub fn drop_own(&mut self, part: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
+        let named = |job: &&super::Entry| job.wire.id == part || job.wire.title == part;
+        let mut all = self.jobs.iter().filter(named);
+        let job = all.next().ok_or(NO_JOB)?;
+        if all.next().is_some() {
+            return Err(SAME_TITLE);
+        }
+        let (id, title) = (job.wire.id.clone(), job.wire.title.clone());
+        match job.wire.state {
+            JobState::Failed | JobState::Stopped => return self.forget_job(Some(&id)),
+            JobState::Wait => {}
+            _ => return Err(NOT_DROPPED),
+        }
+        for job in self.jobs.iter_mut().filter(|job| job.wire.id == id) {
+            job.wire.consent = None;
+            job.end(JobState::Stopped, now);
+        }
+        self.consent.revoke(&title);
+        self.places.forget(&title);
         self.changed();
         Ok(Vec::new())
     }

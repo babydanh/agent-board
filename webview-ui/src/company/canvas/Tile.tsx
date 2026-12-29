@@ -28,6 +28,7 @@ import { draftKey } from '../../orchestra/client.js';
 import { useClient, useOrchestra } from '../../orchestra/hooks.js';
 import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
+import type { Finding } from './BoardCanvas.js';
 import type { Box } from './canvasLayout.js';
 import { type CanvasFace, faceLook } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
@@ -42,7 +43,16 @@ import { Parts, Rich } from './Rich.js';
 import { partsOf } from './richLines.js';
 import { atRest, isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
 import { StateIcon } from './StateIcon.js';
-import { clock, countDone, type Given, inOrder, machineOf, markOf, wordsOf } from './tasks.js';
+import {
+  clock,
+  countDone,
+  type Given,
+  linesFrom,
+  machineOf,
+  markOf,
+  type Task,
+  wordsOf,
+} from './tasks.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
 import { TraceOutput } from './TraceOutput.js';
@@ -71,6 +81,10 @@ const OPENS_LATER = 'Mở khi xong lượt';
 interface Row {
   text: string;
   state: JobState;
+  /** Who has it and how far it is. */
+  note?: string;
+  /** Goes to who has it. */
+  onPress?: () => void;
 }
 
 interface Props {
@@ -98,7 +112,10 @@ interface Props {
   /** What the one above gave it. */
   given?: Given;
   /** Its work was pressed in the list beside the canvas. */
-  found?: boolean;
+  found?: Finding;
+  /** The work it gave, what goes on first. */
+  tasks?: readonly Task[];
+  onFind?: (task: Task) => void;
   /** That item is open at the desk. */
   answered?: boolean;
   onAnswer?: (id: string) => void;
@@ -118,11 +135,18 @@ function toneOf(line: string): string | undefined {
   return /^\s*[●•⎿]/.test(line) ? 'act' : undefined;
 }
 
-const Line = memo(function Line({ text, tone }: { text: string; tone?: string }) {
+interface LineProps {
+  text: string;
+  tone?: string;
+  /** The work that was looked for was given here. */
+  given?: boolean;
+}
+
+const Line = memo(function Line({ text, tone, given }: LineProps) {
   const kind = tone ?? toneOf(text);
   const said = kind === undefined || kind === 'act' || kind === 'user';
   return (
-    <div data-tone={kind}>
+    <div data-tone={kind} data-given={given}>
       {kind === 'text' ? <Rich text={text} /> : said ? <Parts parts={partsOf(text)} /> : text}
     </div>
   );
@@ -172,29 +196,58 @@ function Step({ step, engine, asks }: StepProps) {
 }
 
 /** The talk with a conductor and what it does itself; a job it gave is one line of it. */
-function Talk({ orchestra, asks }: { orchestra: Orchestra; asks: boolean }) {
+function Talk({
+  orchestra,
+  asks,
+  found,
+}: {
+  orchestra: Orchestra;
+  asks: boolean;
+  found?: Finding;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const round = found?.round;
+  useEffect(() => {
+    const line = round === undefined ? null : root.current!.querySelector('[data-given]');
+    const text = line?.closest<HTMLElement>('.cv-tile-text');
+    if (!line || !text) return;
+    // Not scrollIntoView: it would move the canvas under the tiles too. The canvas is zoomed.
+    const box = text.getBoundingClientRect();
+    const zoom = box.height / text.offsetHeight || 1;
+    text.scrollTop += (line.getBoundingClientRect().top - box.top) / zoom;
+  }, [round]);
   const received = isUnread(orchestra);
   const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
   const items = [
-    ...orchestra.chat.map((item) => ({ at: Number(item.id.slice(1)), item })),
-    ...(orchestra.steps ?? []).map((step) => ({ at: step.seq, step })),
-  ].sort((a, b) => a.at - b.at);
-  const lines = items.slice(-LINES).map((one) => {
+    ...orchestra.chat.map((item) => ({ seq: Number(item.id.slice(1)), at: item.at, item })),
+    ...(orchestra.steps ?? []).map((step) => ({ seq: step.seq, at: step.at, step })),
+  ].sort((a, b) => a.seq - b.seq);
+  const { lines: shown, given } = linesFrom(items, LINES, found?.since);
+  const lines = shown.map((one) => {
     if ('step' in one)
-      return <Step key={`s${one.at}`} step={one.step} engine={orchestra.engine} asks={asks} />;
+      return <Step key={`s${one.seq}`} step={one.step} engine={orchestra.engine} asks={asks} />;
     const { item } = one;
     if (item.kind === 'job') {
       const job = jobs.get(item.jobId);
-      return job && <Line key={item.id} text={`● ${job.title}`} tone={`job-${job.state}`} />;
+      return (
+        job && (
+          <Line
+            key={item.id}
+            text={`● ${job.title}`}
+            tone={`job-${job.state}`}
+            given={one === given || undefined}
+          />
+        )
+      );
     }
     const said = { user: `› ${item.text}`, text: item.text, error: plain(item.text) }[item.kind];
-    return <Line key={item.id} text={said} tone={item.kind} />;
+    return <Line key={item.id} text={said} tone={item.kind} given={one === given || undefined} />;
   });
   return (
-    <>
+    <div ref={root}>
       {lines}
       {received && <Line text="✓ Đã nhận, sẽ đọc ngay khi tới lượt" tone="busy" />}
-    </>
+    </div>
   );
 }
 
@@ -378,6 +431,7 @@ function sameTile(a: Props, b: Props): boolean {
     onToggle: null,
     onAct: null,
     onGrab: null,
+    onFind: null,
   };
   return sameValue({ ...a, ...still }, { ...b, ...still });
 }
@@ -441,12 +495,26 @@ function Fold({ line, rows }: { line: ReactNode; rows: readonly Row[] }) {
         {line}
       </summary>
       <ul className="cv-tile-list">
-        {rows.map(({ text, state }, at) => (
-          <li key={at} data-state={state} title={text}>
-            <StateIcon state={state} label={wordsOf(state)} />
-            <span>{text}</span>
-          </li>
-        ))}
+        {rows.map(({ text, state, note, onPress }, at) => {
+          const row = (
+            <>
+              <StateIcon state={state} label={wordsOf(state)} />
+              <span>{text}</span>
+              {note && <small>{note}</small>}
+            </>
+          );
+          return (
+            <li key={at} data-state={state} title={text}>
+              {onPress ? (
+                <button type="button" aria-label={`Tới ${text}`} onClick={onPress}>
+                  {row}
+                </button>
+              ) : (
+                row
+              )}
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
@@ -492,17 +560,27 @@ function What({
   orchestra,
   role,
   given,
-}: Pick<Props, 'face' | 'orchestra' | 'given'> & { role: Role }) {
+  tasks = [],
+  onFind,
+}: Pick<Props, 'face' | 'orchestra' | 'given' | 'tasks' | 'onFind'> & { role: Role }) {
   if (given && role === 'worker') return <Work given={given} />;
-  const { jobs } = orchestra;
-  if (role !== 'worker' && jobs.length > 0) {
-    const rows = inOrder(jobs).map(({ title, state }) => ({ text: title, state }));
+  if (role !== 'worker' && tasks.length > 0) {
+    const rows = tasks.map((task) => ({
+      text: task.title,
+      state: task.state,
+      note: task.total > 0 ? `${task.done}/${task.total} · ${task.note}` : task.note,
+      onPress: () => onFind?.(task),
+    }));
+    const failed = tasks.filter(({ state }) => state === 'failed').length;
+    const [first] = rows;
+    const goesOn = first.state === 'ask' || first.state === 'run' || first.state === 'wait';
     const line = (
       <span>
         <b>
-          {countDone(jobs)}/{jobs.length} việc
+          {countDone(tasks)}/{tasks.length} việc
         </b>
-        {rows[0].state !== 'done' && ` · ${wordsOf(rows[0].state)}: ${rows[0].text}`}
+        {failed > 0 && ` · ${failed} hỏng`}
+        {goesOn && ` · ${wordsOf(first.state)}: ${first.text}`}
       </span>
     );
     return <Fold line={line} rows={rows} />;
@@ -523,7 +601,7 @@ function What({
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
   const { folded, framed, onFold, live, onLive, scale, onWide } = props;
-  const { asked, answered, onAnswer, given, found } = props;
+  const { asked, answered, onAnswer, given, found, tasks, onFind } = props;
   const wide = scale !== undefined;
   const { job } = face;
   const role = roleOf(face, orchestra);
@@ -614,7 +692,7 @@ export const Tile = memo(function Tile(props: Props) {
       data-wide={wide}
       data-rest={rests}
       data-state={mark.state}
-      data-found={found}
+      data-found={found !== undefined}
       data-leaving={leaving}
     >
       <header
@@ -747,7 +825,7 @@ export const Tile = memo(function Tile(props: Props) {
               </span>
             </div>
           )}
-          {!job && <What {...{ face, orchestra, role, given }} />}
+          {!job && <What {...{ face, orchestra, role, given, tasks, onFind }} />}
           <div className="cv-tile-body">
             {screen.seen ? (
               <TileCmd id={orchestra.id} name={face.name} />
@@ -783,7 +861,7 @@ export const Tile = memo(function Tile(props: Props) {
                       asks={!readOnly}
                     />
                   ) : (
-                    <Talk orchestra={orchestra} asks={!readOnly} />
+                    <Talk orchestra={orchestra} asks={!readOnly} found={found} />
                   )}
                   {!job && orchestra.state === 'running' && <Line text="✻ Đang làm…" tone="busy" />}
                   {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}

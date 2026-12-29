@@ -206,6 +206,19 @@ fn only_what_is_over_is_taken_from_the_list() {
 }
 
 #[test]
+fn a_conductor_takes_back_what_waits_and_clears_what_failed() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let first = c.view().jobs[0].clone();
+    assert!(c.drop_own("không có", 3).is_err());
+    c.drop_own(&first.title, 3).unwrap();
+    assert_eq!(job(&c, &first.title).state, JobState::Stopped);
+    // Once more: it leaves the list.
+    c.drop_own(&first.id, 4).unwrap();
+    assert!(c.view().jobs.iter().all(|job| job.id != first.id));
+}
+
+#[test]
 fn a_dropped_plan_starts_nothing() {
     let (mut c, generation) = planned();
     feed(&mut c, generation, &done());

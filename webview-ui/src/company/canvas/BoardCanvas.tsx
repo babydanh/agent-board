@@ -56,7 +56,7 @@ import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useFlow, useMotion } from './motion.js';
 import { atRest } from './roles.js';
-import { givenTo } from './tasks.js';
+import { givenTo, type Task, taskGroups } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -100,6 +100,14 @@ export interface Asked {
   keys: readonly string[];
 }
 
+/** Work that was pressed: the tile of who has it, else `under`, of who gave it, at `since`. */
+export interface Finding {
+  key: string;
+  under: string;
+  since?: number;
+  round: number;
+}
+
 export interface BoardCanvasProps {
   groups: readonly CanvasGroup[];
   state: CompanyViewState;
@@ -118,7 +126,9 @@ export interface BoardCanvasProps {
   /** The item that is open at the desk; another `round` goes to its tile again. */
   answering?: { id: string; round: number };
   /** The tile the user looks for from the list of work; another `round` goes there again. */
-  finding?: { key: string; round: number };
+  finding?: Finding;
+  /** A piece of work was pressed in the tile of who gave it. */
+  onFind?: (task: Task, under: string) => void;
   /** Opens an item at the desk. */
   onAnswer?: (id: string) => void;
   onCamera: (camera: CanvasPrefs['camera']) => void;
@@ -514,6 +524,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
     () => new Map(props.orchestras.map((one) => [one.id, one])),
     [props.orchestras],
   );
+  const tasks = useMemo(
+    () => new Map(taskGroups(props.orchestras).map((group) => [group.id, group.tasks])),
+    [props.orchestras],
+  );
   // Told from the corner, which is not known yet when the page opens again.
   const [left, top] = [x + base.corner.x * k, y + base.corner.y * k];
   useEffect(() => {
@@ -582,10 +596,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
 
   // Pressed in the list: its tile comes into sight as soon as it is drawn.
   const { finding } = props;
-  const foundBox = finding && layout.items.get(finding.key);
+  const foundKey = finding && (layout.items.has(finding.key) ? finding.key : finding.under);
+  const foundBox = foundKey === undefined ? undefined : layout.items.get(foundKey);
   const isThere = foundBox !== undefined;
   useEffect(() => {
     if (foundBox === undefined || width === 0 || !placed) return;
+    const was = places.current.moved[foundKey!];
+    if (was?.folded) onMoved({ ...places.current.moved, [foundKey!]: { ...was, folded: false } });
     move({
       type: 'aim',
       box: foundBox,
@@ -594,7 +611,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       least: ANSWER_ZOOM,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each press
-  }, [finding?.key, finding?.round, isThere]);
+  }, [foundKey, finding?.round, isThere]);
 
   const [focused, setFocused] = useState<string | null>(null);
   const [live, setLive] = useState<string | null>(null);
@@ -613,7 +630,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       light,
       layout.items.get(item.key),
       item.key,
-      [chosen, focused, wide, asker, finding?.key],
+      [chosen, focused, wide, asker, foundKey],
       camera,
     );
   // The slot is what moves: a card keeps its own place inside it.
@@ -664,7 +681,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           asked={askedOn.on.get(item.key)}
           answered={asker === item.key}
           given={job ? undefined : givenTo(props.orchestras, conductor.id)}
-          found={finding?.key === item.key}
+          found={foundKey === item.key ? finding : undefined}
+          tasks={job ? undefined : tasks.get(conductor.id)}
+          onFind={(task) => props.onFind?.(task, item.key)}
           onAnswer={props.onAnswer}
           live={live === item.key}
           onLive={() => setLive(item.key)}

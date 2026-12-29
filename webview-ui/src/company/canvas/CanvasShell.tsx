@@ -49,7 +49,7 @@ import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
 import { findShortcutId } from '../shortcuts.js';
 import { isTypingTarget } from '../sidebarPrefs.js';
 import { useMediaQuery } from '../useMediaQuery.js';
-import { type Asked, BoardCanvas, NARROW_WINDOW } from './BoardCanvas.js';
+import { type Asked, BoardCanvas, type Finding, NARROW_WINDOW } from './BoardCanvas.js';
 import {
   asksForChanges,
   asksOutOfSight,
@@ -92,6 +92,7 @@ import { Settings } from './Settings.js';
 import { SidePanel } from './SidePanel.js';
 import { SignInNote } from './SignInNote.js';
 import { TaskPanel } from './TaskPanel.js';
+import type { Task } from './tasks.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
 import { TraceView } from './TraceView.js';
@@ -268,13 +269,13 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const wide = useMediaQuery(WIDE);
   const roomForBoth = useMediaQuery(`(min-width: ${ROOM_FOR_BOTH}px)`);
   /** The tile looked for from the list of work. */
-  const [finding, setFinding] = useState<{ key: string; round: number }>();
-  const find = useCallback((key: string, under: string) => {
+  const [finding, setFinding] = useState<Finding>();
+  const find = useCallback(({ at, since }: Task, under: string) => {
     // A closed branch has no tile to go to.
     setPrefs((old) =>
       old.unfolded.includes(under) ? old : { ...old, unfolded: [...old.unfolded, under] },
     );
-    setFinding((old) => ({ key, round: (old?.round ?? 0) + 1 }));
+    setFinding((old) => ({ key: at, under, since, round: (old?.round ?? 0) + 1 }));
   }, []);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
   const counts = asksForChanges(orchestras);
@@ -381,6 +382,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   /** What is over leaves the list; one press too many is answered by the server. */
   const forget = (id: string, jobId?: string) =>
     void conductorClient.send({ type: 'forgetJob', id, ...(jobId === undefined ? {} : { jobId }) });
+  const drop = (id: string, jobId: string) =>
+    void conductorClient.send({ type: 'stopJob', id, jobId });
   /** Stops every child of a conductor: the button sits next to "+", so it asks first. */
   const halt = async (id: string) => {
     if (
@@ -862,6 +865,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                         : undefined
                                 }
                                 finding={finding}
+                                onFind={find}
                                 asked={mayAct ? asked : undefined}
                                 answering={
                                   deskBeside && deskShown !== undefined
@@ -889,6 +893,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               orchestras={orchestras}
                               onFind={find}
                               onForget={mayAct ? forget : undefined}
+                              onDrop={mayAct ? drop : undefined}
                               onClose={() => setPrefs((old) => ({ ...old, tasks: false }))}
                             />
                           )}

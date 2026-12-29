@@ -32,6 +32,8 @@ export interface Task {
   machine?: string;
   /** The tile of who has it. */
   at: string;
+  /** When it was given, or over when who had it is gone: where the talk goes on about it. */
+  since?: number;
   /** What who has it marked, then the subagents it started for it. */
   steps: Step[];
   /** Of what it marked itself. */
@@ -54,8 +56,8 @@ export interface Given {
   last?: OrchestraJob;
 }
 
-/** What needs the user stands first. */
-const ORDER: readonly JobState[] = ['ask', 'failed', 'run', 'wait', 'stopped', 'done'];
+/** What needs the user stands first, then what goes on: what failed may have long been made good. */
+const ORDER: readonly JobState[] = ['ask', 'run', 'wait', 'failed', 'stopped', 'done'];
 
 const isOver = ({ state }: OrchestraJob) => ['done', 'failed', 'stopped'].includes(state);
 const isOn = ({ state }: OrchestraJob) => state === 'run' || state === 'ask';
@@ -115,10 +117,26 @@ function taskOf(job: OrchestraJob, giver: Orchestra, worker: Orchestra | undefin
     note: [who, about(job, giver.jobs)].filter(Boolean).join(' · '),
     machine: isOn(job) ? (machineOf(job, worker) ?? '') : job.machine,
     at: worker ? conductorFaceId(worker.id) : conductorFaceId(giver.id, job.id),
+    since: worker ? job.startedAt : job.endedAt,
     steps: [...own, ...children.map(childStep)],
     done: countDone(own),
     total: own.length,
   };
+}
+
+/**
+ * The newest `most` of a talk, or more: all from the line that came at `since`, which is `given`.
+ */
+export function linesFrom<T extends { at: number }>(
+  talk: readonly T[],
+  most: number,
+  since?: number,
+) {
+  const newest = Math.max(0, talk.length - most);
+  const at = since === undefined ? -1 : talk.findIndex((one) => one.at >= since);
+  return at < 0
+    ? { lines: talk.slice(newest), given: undefined }
+    : { lines: talk.slice(Math.min(at, newest)), given: talk[at] };
 }
 
 /** What needs the user first, what is over last. */

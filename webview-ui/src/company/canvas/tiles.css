@@ -537,6 +537,41 @@
   align-items: center;
   min-width: 0;
 }
+.cv-tile-list small {
+  flex: 0 1 auto;
+  max-width: 50%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-tile-list button {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cv-tile-list button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+/* The line a piece of work that was looked for begins with. */
+.cv-tile-text [data-given] {
+  outline: 1px solid hsl(var(--face-hue) 85% 74%);
+  border-radius: 4px;
+}
 .cv-tile-list li[data-state='run'],
 .cv-tile-list li[data-state='ask'] {
   color: var(--color-text);
@@ -1154,8 +1189,8 @@
   font-size: 32px;
 }
 .board-canvas[data-tiny='true'] .cv-tile-role[data-role='worker'],
-.board-canvas[data-tiny='true'] .cv-tile > header small:not(:has(*)),
-.board-canvas[data-tiny='true'] .cv-tile-list li:nth-child(n + 4) {
+.board-canvas[data-tiny='true'] .cv-tile-list small,
+.board-canvas[data-tiny='true'] .cv-tile > header small:not(:has(*)) {
   display: none;
 }
 .board-canvas[data-tiny='true'] .cv-place {

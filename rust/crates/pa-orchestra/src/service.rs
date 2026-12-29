@@ -647,6 +647,14 @@ impl Service {
         taken
     }
 
+    /// The conductor `id` takes back a part of its own.
+    ///
+    /// # Errors
+    /// The conductor is gone, or the part is not one to take back.
+    pub fn drop_own(self: &Arc<Self>, id: &str, part: &str) -> Result<(), String> {
+        self.with(id, |conductor, now| conductor.drop_own(part, now))
+    }
+
     /// What waits for the child titled `to`, without giving it.
     #[must_use]
     pub fn peek_batch(&self, id: &str, to: &str) -> Option<(String, usize)> {

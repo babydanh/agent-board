@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
 import { buildCanvas, conductorItem, facesIn } from '../src/company/canvas/canvasModel.js';
 import { TaskPanel } from '../src/company/canvas/TaskPanel.js';
-import { givenTo, markOf, taskGroups } from '../src/company/canvas/tasks.js';
+import { givenTo, linesFrom, markOf, taskGroups } from '../src/company/canvas/tasks.js';
 import { Tile } from '../src/company/canvas/Tile.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
 import { ClientContext } from '../src/orchestra/hooks.js';
@@ -130,6 +130,26 @@ describe('TC-TASK-01 the list of work', () => {
   });
 });
 
+describe('TC-TASK-06 from a piece of work to where it is', () => {
+  it('knows when it was given, and what is under way stands before what failed long ago', () => {
+    const jobs = [job('bad', { state: 'failed' }), job('now', { to: 'w1', startedAt: 6 })];
+    const [{ tasks }] = taskGroups([{ ...shop, jobs }, app]);
+    expect(tasks.map((task) => [task.jobId, task.since])).toEqual([
+      ['now', 6],
+      ['bad', undefined],
+    ]);
+  });
+
+  it('shows the talk from the line that gave it, however long ago, else its newest lines', () => {
+    const talk = Array.from({ length: 100 }, (_, at) => ({ at }));
+    expect(linesFrom(talk, 60)).toEqual({ lines: talk.slice(40), given: undefined });
+    expect(linesFrom(talk, 60, 10)).toEqual({ lines: talk.slice(10), given: talk[10] });
+    expect(linesFrom(talk, 60, 80)).toEqual({ lines: talk.slice(40), given: talk[80] });
+    // Given after the last line that is kept, or not yet.
+    expect(linesFrom(talk, 60, 500).given).toBeUndefined();
+  });
+});
+
 describe('TC-TASK-05 taking what is over from the list', () => {
   const draw = (jobs: OrchestraJob[], onForget?: () => void) =>
     renderToStaticMarkup(
@@ -140,6 +160,19 @@ describe('TC-TASK-05 taking what is over from the list', () => {
         onForget,
       }),
     );
+
+  it('has a way to drop what waits, and only that', () => {
+    const html = renderToStaticMarkup(
+      createElement(TaskPanel, {
+        orchestras: all,
+        onFind: () => {},
+        onClose: () => {},
+        onDrop: () => {},
+      }),
+    );
+    expect(html).toContain('aria-label="Bỏ Việc next"');
+    expect(html).not.toContain('aria-label="Bỏ Việc now"');
+  });
 
   it('has a way to delete each piece of failed work and all that is over', () => {
     const jobs = [job('bad', { state: 'failed' }), job('ok', { state: 'done' }), job('now')];
@@ -179,6 +212,7 @@ describe('TC-TASK-04 what stands in a tile', () => {
       face: conductorItem(orchestra, null).face,
       orchestra,
       given: givenTo(all, orchestra.id),
+      tasks: taskGroups([orchestra, app, web]).find(({ id }) => id === orchestra.id)?.tasks,
       box: { x: 0, y: 0, width: 424, height: 320 },
       readOnly: false,
       folded: false,
@@ -206,6 +240,13 @@ describe('TC-TASK-04 what stands in a tile', () => {
     expect(html).toContain('Việc now');
     expect(html).not.toContain('Việc big');
     all.pop();
+  });
+
+  it('leads from each piece of work to who has it, and counts what failed', () => {
+    const html = draw({ ...shop, jobs: [...shop.jobs, job('bad', { state: 'failed' })] });
+    expect(html).toContain('aria-label="Tới Việc now"');
+    expect(html).toContain('App · từ');
+    expect(html).toContain('1 hỏng');
   });
 
   it('is the work and its steps for a worker, and what it did last at rest', () => {
