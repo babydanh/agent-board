@@ -46,4 +46,14 @@ describe('a part on a machine that says nothing', () => {
     const [row] = machineRows([{ machine: 'danh3', on: true, limit: 2 }], [orchestra]);
     expect(row.waiting).toEqual([{ id: 'o1', jobId: 'a', title: 'a', unknown: true }]);
   });
+
+  it('TC-CLOUD-04 can be moved too when it stopped before the machine went silent', () => {
+    const reason =
+      'Thợ đã dừng lượt mà chưa báo xong, mở phiên đó để trả lời: Xong? · máy đang im lặng';
+    const rests = { ...job('a', 'ask', 'danh3'), reason };
+    const talks = { ...job('b', 'ask', 'danh3'), reason: 'Thợ đã dừng lượt mà chưa báo xong' };
+    const orchestra = { id: 'o1', jobs: [rests, talks] } as Orchestra;
+    const [row] = machineRows([{ machine: 'danh3', on: true, limit: 2 }], [orchestra]);
+    expect(row.waiting).toEqual([{ id: 'o1', jobId: 'a', title: 'a', unknown: true }]);
+  });
 });

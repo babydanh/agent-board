@@ -13,6 +13,8 @@ export interface MachineRow {
 
 /** How the server starts the reason of a part whose machine says nothing. */
 const UNKNOWN_REASON = 'Chưa rõ';
+/** What the server adds to a part that waits for the user on a machine that went silent. */
+const SILENT = 'máy đang im lặng';
 
 export function machineRows(
   slots: readonly OrchestraMachineSlot[],
@@ -47,6 +49,7 @@ export function machineRows(
 }
 
 function lost(job: Orchestra['jobs'][number]): boolean {
+  if (job.state === 'ask') return job.reason?.endsWith(SILENT) ?? false;
   return job.state === 'run' && (job.reason?.startsWith(UNKNOWN_REASON) ?? false);
 }
 

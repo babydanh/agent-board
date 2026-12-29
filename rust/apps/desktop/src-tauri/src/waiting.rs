@@ -5,7 +5,7 @@ use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use pa_orchestra::service::Service;
-use pa_orchestra::wire::{Ask, JobState, Orchestra};
+use pa_orchestra::wire::{JobState, Orchestra};
 use pa_server::orchestra::redact;
 
 /// How often a busy app is looked at.
@@ -48,8 +48,8 @@ impl Waiting {
     pub fn look(&mut self, orchestras: &[Orchestra], now: Instant) -> Vec<Notice> {
         let mut open = HashMap::new();
         let mut told = Vec::new();
-        for (orchestra, ask, about) in orchestras.iter().flat_map(questions) {
-            let question = (orchestra.id.clone(), ask.id.clone());
+        for (orchestra, id, text, about) in orchestras.iter().flat_map(questions) {
+            let question = (orchestra.id.clone(), id.to_owned());
             let known = self.known.remove(&question);
             let late = known
                 .as_ref()
@@ -60,7 +60,7 @@ impl Waiting {
                 let still = if late { "vẫn " } else { "" };
                 told.push(Notice {
                     title: format!("{} {still}đang chờ bạn", orchestra.name),
-                    body: cut(&(body + &redact(&ask.text))),
+                    body: cut(&(body + &redact(text))),
                     in_front: late,
                 });
             }
@@ -124,15 +124,23 @@ fn cut(text: &str) -> String {
     text.chars().take(MAX_BODY_CHARS).collect()
 }
 
-/// The open questions of a conductor, each with the job it is about.
-fn questions(orchestra: &Orchestra) -> impl Iterator<Item = (&Orchestra, &Ask, Option<&String>)> {
-    let own = orchestra.ask.iter().map(|ask| (ask, None));
-    let jobs = orchestra
-        .jobs
-        .iter()
-        .filter_map(|job| Some((job.ask.as_ref()?, Some(&job.title))));
+/// The open questions of a conductor: name, words and the job each is about. A part on another
+/// machine that waits has no question here, only the reason why it stands.
+fn questions(
+    orchestra: &Orchestra,
+) -> impl Iterator<Item = (&Orchestra, &str, &str, Option<&String>)> {
+    let own = orchestra.ask.iter();
+    let own = own.map(|ask| (ask.id.as_str(), ask.text.as_str(), None));
+    let jobs = orchestra.jobs.iter().filter_map(|job| {
+        let (id, text) = match &job.ask {
+            Some(ask) => (&ask.id, &ask.text),
+            None if job.state == JobState::Ask => (&job.id, job.reason.as_ref()?),
+            None => return None,
+        };
+        Some((id.as_str(), text.as_str(), Some(&job.title)))
+    });
     own.chain(jobs)
-        .map(move |(ask, about)| (orchestra, ask, about))
+        .map(move |(id, text, about)| (orchestra, id, text, about))
 }
 
 /// Tells every new question until the server is gone, which holding only a [`Weak`] lets happen.
@@ -175,6 +183,30 @@ mod tests {
             "look": 0, "state": "asking", "ask": asks.first().map(ask), "jobs": jobs, "chat": [] }),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn tc_news_03_a_worker_elsewhere_that_stopped_is_told_once() {
+        let at_rest = |reason: &str| -> Orchestra {
+            serde_json::from_value(
+                serde_json::json!({ "id": "o1", "name": "Cáo", "folder": "C:/w",
+                "look": 0, "state": "idle", "chat": [], "jobs": [{ "id": "j1", "title": "Sửa lưu",
+                "after": [], "tail": [], "state": "ask", "machine": "danh4", "reason": reason }] }),
+            )
+            .unwrap()
+        };
+        let mut waiting = Waiting::default();
+        let told = waiting.look(
+            &[at_rest("Thợ đã dừng lượt mà chưa báo xong")],
+            Instant::now(),
+        );
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].title, "Cáo đang chờ bạn");
+        assert_eq!(told[0].body, "Sửa lưu: Thợ đã dừng lượt mà chưa báo xong");
+        let later = [at_rest(
+            "Thợ đã dừng lượt mà chưa báo xong · máy đang im lặng",
+        )];
+        assert_eq!(waiting.look(&later, Instant::now()), [], "the same stop");
     }
 
     #[test]
