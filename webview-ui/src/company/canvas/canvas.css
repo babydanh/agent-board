@@ -1522,6 +1522,17 @@
   min-width: 32px;
   background: var(--color-raised);
 }
+/* On a phone the choice goes below its name. */
+.cv-row:has(> select) {
+  flex-wrap: wrap;
+}
+.cv-row:has(> select) > span {
+  flex-basis: auto;
+}
+.cv-dialog .cv-row select {
+  width: auto;
+  max-width: 100%;
+}
 .cv-row output {
   min-width: 18px;
   text-align: center;
