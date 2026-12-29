@@ -1,3 +1,33 @@
+# HANDOFF: Orchestra, lane 2 của orchestra-factory-view (29/12/2026, danh4)
+
+Phiên: cc-df8bafe2-db2b-426c-9827-3a49cc4677f6. Nhánh `cloud/danh4-nen`, chưa push.
+
+## Mục tiêu
+
+TC-CLOUD-02: phần gửi lên máy mang theo commit nền chỉ có ở máy nhà. TC-CLOUD-03: phiên trên máy đã dừng lượt mà chưa báo xong thì hiện là đang chờ trả lời.
+
+## Trạng thái
+
+- Code xong ở `262ee491`: `machines/bases.rs` (nền), `machines/rest.rs` (đã dừng lượt chưa), `plans.rs`, `parts.rs`. fmt, clippy bốn gói và test ba gói đều mã 0.
+- Mục 6 "Salesbot rời cloud" của phần dưới đã có cách xử lý trong code, chưa thử trên máy cloud thật.
+
+## Đã thử
+
+- Đổi câu hỏi thành "Chưa rõ" khi máy im lặng lâu, để hiện lại nút chuyển máy → câu hỏi biến mất → bỏ; nay giữ câu hỏi và thêm " · máy đang im lặng".
+- Đếm mọi commit của thợ đứng trước là "đủ nền" → che mất nền được nêu tên mà không có → nay nền nêu tên phải tra được hết.
+
+## Ràng buộc
+
+Không đổi (đã so).
+
+## Câu hỏi còn mở, việc còn lại
+
+- **Cho lane 1, trước khi phát hành:** `webview-ui/src/company/canvas/machines.ts` `lost()` chỉ nhận `run` + "Chưa rõ". Cần nhận cả `ask` có lý do kết thúc bằng "máy đang im lặng", nếu không sẽ không có nút chuyển máy cho phần đó.
+- Cho lane 3: `waiting.rs` chỉ báo câu hỏi trong `job.ask`; phần dừng lượt nằm ở trạng thái `ask` và `reason`.
+- Các giới hạn khác: `/data/home/nen-xong.md` trên danh4.
+
+---
+
 # HANDOFF: Orchestra, thợ rảnh và mã của thợ trên cloud (29/12/2026 đêm)
 
 Phiên: cc-c1f6598f-b65f-43d3-81fb-0fbfacf3efa6 (tra OpenViking khi cần chi tiết).
