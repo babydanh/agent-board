@@ -390,14 +390,14 @@ impl Project {
         mark(&self.address)
     }
 
-    /// The commit a worker's own folder is at and how many more it has than what is sent, when it
-    /// has any: they are on a branch of its own, which the project's folder does not show.
-    pub(super) async fn ahead_in(&self, folder: &Path) -> Option<(String, u32)> {
-        let range = format!("{}..HEAD", self.head);
-        let count = run(folder, &["rev-list", "--count", &range]).await.ok()?;
-        let count = count.text.trim().parse().ok().filter(|count| *count > 0)?;
+    /// The commit a worker's own folder is at, when it has any the project lacks: they are on a
+    /// branch of its own, which the project's folder does not show.
+    pub(super) async fn ahead_in(&self, folder: &Path) -> Option<String> {
         let head = run(folder, &["rev-parse", "HEAD"]).await.ok()?;
-        Some((head.text.trim().to_owned(), count))
+        let head = head.text.trim().to_owned();
+        let range = format!("{}..{head}", self.head);
+        let count = run(folder, &["rev-list", "--count", &range]).await.ok()?;
+        (count.text.trim().parse::<u32>().ok()? > 0).then_some(head)
     }
 
     /// What a press agrees to send, and where.

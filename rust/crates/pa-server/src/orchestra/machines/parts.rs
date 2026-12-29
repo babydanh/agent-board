@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::cloud::{Fleet, mark, now_ms, push, push_address};
 use super::homes::{Home, Homes};
 use super::ready::Probes;
+use super::rest::Turn;
 use super::tidy::{self, Look, There, Tidy};
 
 const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
@@ -41,6 +42,10 @@ const BEFORE_AT_HOME: &str = "Phần trước làm ở máy nhà: đưa phần n
 const BEFORE_FAILED: &str = "Phần trước không xong";
 /// The most looks at one finished transcript in one go; the rest is read at the next.
 const MAX_LOOKS: usize = 50;
+/// Said of a question whose machine has been away for long.
+const AWAY: &str = "máy đang im lặng";
+/// How much of an older transcript is read again to learn where its session stands.
+const RECALL_BYTES: u64 = 2_000_000;
 const BOOT_GRACE_MS: f64 = 180_000.0;
 /// What `cloud-giao` and `InstaBox` say when they refuse only for now.
 const FOR_NOW: [&str; 2] = ["May da du", "đang bị InstaBox cho nghỉ"];
@@ -53,6 +58,7 @@ const SESSION_GONE: &str = "Khong con phien cu";
 const LEFT: &str =
     "Claude trên máy đã thoát mà chưa báo xong (lỗi, chưa đăng nhập hoặc sai tên model)";
 const ASKING: &str = "Phiên trên máy đang dừng lại hỏi, mở phiên đó để trả lời";
+const RESTS: &str = "Thợ đã dừng lượt mà chưa báo xong, mở phiên đó để trả lời";
 /// The most of a session's question shown on a card.
 const QUESTION_CHARS: usize = 200;
 /// Pushes of one branch that may fail before its part does.
@@ -161,6 +167,9 @@ pub(super) struct Part {
     /// Checks under way there: the tool use, and the job it proves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) checking: Vec<(String, String)>,
+    /// Where its session's turn stands; `None` until its transcript was read for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) turn: Option<Turn>,
 }
 
 /// A group whose work came home and is gone from its machine.
@@ -840,6 +849,7 @@ fn leave(part: &mut Part) -> Part {
     part.stage = Stage::Waiting;
     part.slug.push_str("-r");
     part.offset = 0;
+    part.turn = None;
     part.silent = false;
     part.tries = Tries::default();
     stays
@@ -857,6 +867,7 @@ fn revive(part: &mut Part, wanted: &(dyn Fn(&str, &str) -> Wanted + Sync)) -> Op
     part.stage = Stage::Waiting;
     part.slug.push_str("-r");
     part.offset = 0;
+    part.turn = None;
     part.pushed = false;
     part.tries = Tries::default();
     stays
@@ -1000,6 +1011,57 @@ async fn asking(fleet: &dyn Fleet, part: &Part) -> Option<String> {
     Some(question.chars().take(QUESTION_CHARS).collect())
 }
 
+/// Why a part waits for the user: its session ended its turn, did not say it is done, and nothing
+/// of it runs.
+fn resting(part: &Part) -> Option<String> {
+    let last = part.turn.as_ref()?.at_rest(now_ms())?;
+    let last = if last.is_empty() {
+        String::new()
+    } else {
+        format!(": {last}")
+    };
+    Some(format!("{RESTS}{last}"))
+}
+
+/// Where a session stands that was followed before that was kept: read once from the end of what
+/// it said so far. Tried again when the machine does not answer.
+async fn recall(fleet: &dyn Fleet, part: &mut Part) {
+    if part.turn.is_some() {
+        return;
+    }
+    let mut turn = Turn::default();
+    let mut at = part.offset.saturating_sub(RECALL_BYTES);
+    while at < part.offset {
+        let args = json!([part.machine, part.slug, at]);
+        let Ok(answer) = fleet.call("tailTask", args).await else {
+            return;
+        };
+        let (text, next) = whole_lines(&answer, at);
+        // Started inside a letter: each byte of the rest of it came as a mark three bytes long.
+        let mut marks = text.chars();
+        let marks = marks
+            .by_ref()
+            .take_while(|c| *c == char::REPLACEMENT_CHARACTER);
+        let next = next.saturating_sub(2 * u64::try_from(marks.count()).unwrap_or(0));
+        for line in text.lines() {
+            turn.hear(line, now_ms());
+        }
+        if next <= at {
+            break;
+        }
+        at = next;
+    }
+    part.turn = Some(turn);
+}
+
+/// The whole lines of one look, and where the next one starts: a cut line is read again.
+fn whole_lines(answer: &Value, asked: u64) -> (&str, u64) {
+    let text = answer["text"].as_str().unwrap_or_default();
+    let whole = text.rfind('\n').map_or(0, |end| end + 1);
+    let from = answer["from"].as_u64().unwrap_or(asked);
+    (&text[..whole], from + u64::try_from(whole).unwrap_or(0))
+}
+
 /// Closes a session that has nothing left to do, or asks again later. Its folder stays.
 async fn close(fleet: &dyn Fleet, part: &mut Part) {
     let args = json!([part.machine, part.slug]);
@@ -1017,13 +1079,22 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     part.silent = awake(listing, &part.machine).is_none();
     let Some(entry) = awake(listing, &part.machine) else {
         wake_once(fleet, part, listing).await;
-        return Some(part.update(JobState::Run, Some(ASLEEP)));
+        // A short sleep changes nothing: it waits for the same answer. That stays so when the
+        // machine stays away, and is said.
+        let short = now_ms() - part.tries.silent_since < WAKE_AFTER_MS;
+        let (state, reason) = match resting(part) {
+            None => (JobState::Run, ASLEEP.to_owned()),
+            Some(why) if short => (JobState::Ask, why),
+            Some(why) => (JobState::Ask, format!("{why} · {AWAY}")),
+        };
+        return Some(part.update(state, Some(&reason)));
     };
     part.tries.silent_since = 0.0;
     if was_silent {
         // Its sessions are reopened a while after it boots: none yet is not one lost.
         part.since = (now_ms() + BOOT_GRACE_MS).ceil();
     }
+    recall(fleet, part).await;
     let mut proofs = Vec::new();
     let (lines, heard, changes) = tail(fleet, part, &mut proofs).await;
     let gone = !has_session(entry, &part.slug);
@@ -1044,13 +1115,19 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     if state != JobState::Run && !gone {
         close(fleet, part).await;
     }
+    part.reachable = state == JobState::Run && !gone;
     // One that stopped to ask says nothing more; nothing is typed into its question.
-    let quiet = state == JobState::Run && !gone && lines.is_empty();
+    let quiet = part.reachable && lines.is_empty();
     if quiet && let Some(question) = asking(fleet, part).await {
         state = JobState::Ask;
         reason = Some(format!("{ASKING}: {question}"));
+        part.reachable = false;
+    } else if quiet && let Some(why) = resting(part) {
+        // Said a look after its last words: a hook may still send it on. It sits at its prompt,
+        // so a letter can be typed there.
+        state = JobState::Ask;
+        reason = Some(why);
     }
-    part.reachable = state == JobState::Run && !gone;
     let mut update = part.update(state, reason.as_deref());
     update.lines = lines;
     update.proofs = proofs;
@@ -1100,15 +1177,14 @@ async fn tail(
         };
         let now = heard(&answer["status"]);
         changes = counts(&answer["changes"]);
-        let text = answer["text"].as_str().unwrap_or_default();
-        // Only whole lines count: a cut one is read again from its start.
-        let whole = text.rfind('\n').map_or(0, |end| end + 1);
-        let from = answer["from"].as_u64().unwrap_or(part.offset);
-        let next = from + u64::try_from(whole).unwrap_or(0);
+        let (text, next) = whole_lines(&answer, part.offset);
         let moved = next != part.offset;
         part.offset = next;
-        for line in text[..whole].lines() {
+        for line in text.lines() {
             proofs.extend(part.proven(line));
+            if let Some(turn) = &mut part.turn {
+                turn.hear(line, now_ms());
+            }
             lines.extend(said(line));
         }
         let skip = lines.len().saturating_sub(MAX_LINES);

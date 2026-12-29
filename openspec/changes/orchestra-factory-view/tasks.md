@@ -15,9 +15,9 @@ Files: `webview-ui/src/company/canvas/**`, `webview-ui/test/**`, `webview-ui/src
 
 Files: `rust/crates/pa-server/src/orchestra/machines/**`, `rust/crates/pa-orchestra/src/service/**`. Out: commits on the branch.
 
-- [ ] 2.1 TC-CLOUD-02: a part takes along the commits of what it follows. Check: `cargo test -p pa-server --lib machines::`
-- [ ] 2.2 TC-CLOUD-03: a part whose session rests unfinished is shown as asking. Check: the same
-- [ ] 2.3 Whole: fmt, tests of three packages, clippy `-D warnings`
+- [x] 2.1 TC-CLOUD-02: a part takes along the commits of what it follows. Check: `cargo test -p pa-server --lib machines::`
+- [x] 2.2 TC-CLOUD-03: a part whose session rests unfinished is shown as asking. Check: the same
+- [x] 2.3 Whole: fmt, tests of three packages, clippy `-D warnings`
 
 ## 3. News, notes, packaging (this computer)
 
