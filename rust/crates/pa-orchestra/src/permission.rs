@@ -217,8 +217,8 @@ const KEY_ENDINGS: [&str; 4] = ["pem", "key", "p12", "pfx"];
 /// The folder of this app. With the token in it a child could answer in the user's place, and the
 /// traces are of other projects too.
 const OWN_FOLDER: &str = ".pixel-agents";
-/// What of it anyone may read: the pictures the user gave.
-const GIVEN: &str = "attachments";
+/// What of it anyone may read: the pictures the user gave, the notes of the one above all.
+const GIVEN: [&str; 2] = ["attachments", "orchestra-head"];
 
 /// Tools that change files.
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
@@ -288,7 +288,7 @@ pub fn deny_rules() -> Vec<String> {
 
 /// What a terminal of the user with full rights still asks for: there the program itself decides,
 /// so these are patterns, see [`needs_user_even_so`].
-const REACHES_OTHERS: [&str; 59] = [
+const REACHES_OTHERS: [&str; 61] = [
     "gh pr merge *",
     "gh workflow run *",
     "gh api *-X*git/refs*",
@@ -316,20 +316,17 @@ const REACHES_OTHERS: [&str; 59] = [
     "./*/deploy*.sh*",
     "bash *deploy*.sh*",
     "sh *deploy*.sh*",
-    "npm publish",
-    "npm publish *",
+    "npm publish*",
     "pnpm publish*",
     "pnpm -r publish*",
     "yarn publish*",
-    "cargo publish",
-    "cargo publish *",
+    "cargo publish*",
     "docker push *",
     "docker * --push*",
     "terraform apply*",
     "kubectl apply *",
     "helm upgrade *",
-    "vercel",
-    "vercel *",
+    "vercel*",
     "npx vercel*",
     "bunx vercel*",
     "bun x vercel*",
@@ -346,17 +343,36 @@ const REACHES_OTHERS: [&str; 59] = [
     "gh run rerun*",
     "curl *-X*api.github.com*",
     "curl *api.github.com*-X*",
-    "bash -c *git push*",
-    "sh -c *git push*",
+    "ssh *> *.env*",
+    "ssh *sed -i*.env*",
+    "ssh *cp *.env*",
+    "ssh *mv *.env*",
+    "ssh *tee *.env*",
+    "scp *.env*",
+    "curl *@*.env*",
+];
+/// How a push inside `bash -c '…'` goes on that names no branch, or one that deploys.
+const PUSHES_INSIDE: [&str; 14] = [
+    "'",
+    "\"",
+    " origin'",
+    " origin\"",
+    "*HEAD'",
+    "*HEAD\"",
+    "* main*",
+    "*:main*",
+    "* master*",
+    "*:master*",
+    "* staging*",
+    "*:staging*",
+    "* prod*",
+    "*:prod*",
 ];
 /// Programs that show, take over or copy a file, and the files they are not to.
 const SHOWERS: [&str; 4] = ["cat", "head", "source", "cp"];
 /// An alias of it, `cat` among them, is the same to a rule.
 const SHOWERS_THERE: [&str; 1] = ["Get-Content"];
-const SHOWN: [&str; 15] = [
-    ".env*",
-    "*/.env*",
-    "* .env*",
+const SHOWN: [&str; 12] = [
     "*credentials*",
     "*.npmrc*",
     "*.netrc*",
@@ -418,12 +434,16 @@ pub(crate) fn few_ask_rules() -> Vec<String> {
         let shows = showers
             .iter()
             .flat_map(|program| SHOWN.map(|file| format!("{program} {file}")));
-        let all = others.chain(shows).chain(pushes.clone());
+        // PowerShell starts no bash of its own.
+        let inside = PUSHES_INSIDE.iter().filter(move |_| tool == "Bash");
+        let inside = inside.map(|ending| format!("bash -c *git push{ending}"));
+        let all = others.chain(shows).chain(pushes.clone()).chain(inside);
         all.map(move |rule| format!("{tool}({rule})"))
     });
     let secrets = OTHER_RULES
         .iter()
-        .filter(|rule| rule.starts_with("Read(") || rule.starts_with("mcp__"));
+        .filter(|rule| rule.starts_with("Read(") || rule.starts_with("mcp__"))
+        .filter(|rule| !rule.contains("/.env"));
     shells
         .chain(secrets.map(|rule| (*rule).to_owned()))
         .chain(key_file_rules())
@@ -452,7 +472,8 @@ pub fn needs_user(request: &Value) -> bool {
 }
 
 /// The same for a user who gave full rights: only what reaches others still asks, that is a push
-/// to a branch that deploys or one not named, a merge on the forge, a release, a secret file.
+/// to a branch that deploys or one not named, a merge on the forge, a release, the settings of a
+/// server, a private key.
 #[must_use]
 pub fn needs_user_even_so(request: &Value) -> bool {
     must_ask(request, Rights::Full)
@@ -482,15 +503,21 @@ fn must_ask(request: &Value, rights: Rights) -> bool {
     let input = &request["input"];
     match request["tool_name"].as_str() {
         None => true,
-        Some("Bash" | "PowerShell" | "Monitor") => input["command"]
-            .as_str()
-            .is_none_or(|text| command_asks(text, 0, rights)),
+        Some("Bash" | "PowerShell" | "Monitor") => input["command"].as_str().is_none_or(|text| {
+            command_asks(text, 0, rights)
+                || (rights == Rights::Full && changes_settings_there(text))
+        }),
         Some(CODE_TOOL) => input["command"]
             .as_str()
             .is_none_or(|code| command_asks(&only_named(code), 0, rights)),
-        Some(tool) if tool.starts_with("mcp__") => tool_reaches(tool, input) || path_asks(input),
-        Some("Glob") => input["pattern"].as_str().is_some_and(names_secret) || path_asks(input),
-        Some(_) => path_asks(input),
+        Some(tool) if tool.starts_with("mcp__") => {
+            tool_reaches(tool, input) || path_asks(input, rights)
+        }
+        Some("Glob") => {
+            let pattern = input["pattern"].as_str();
+            pattern.is_some_and(|word| guarded(word, rights)) || path_asks(input, rights)
+        }
+        Some(_) => path_asks(input, rights),
     }
 }
 
@@ -576,10 +603,11 @@ fn git_destroys(rest: &[String]) -> bool {
     }
 }
 
-fn path_asks(input: &Value) -> bool {
+fn path_asks(input: &Value, rights: Rights) -> bool {
     ["file_path", "notebook_path", "path", "glob"]
         .iter()
-        .any(|key| input[*key].as_str().is_some_and(names_secret))
+        .filter_map(|key| input[*key].as_str())
+        .any(|word| guarded(word, rights))
 }
 
 fn command_asks(text: &str, depth: usize, rights: Rights) -> bool {
@@ -641,10 +669,10 @@ fn segment_asks(all: &[String], depth: usize, rights: Rights) -> bool {
     } else {
         words
     };
-    (shows_secret(&command, named) && !(full && reads_a_plain_setting(&command, words)))
+    shows_secret(&command, named, rights)
         || settings
             .iter()
-            .any(|word| names_secret(word) || nested(word))
+            .any(|word| guarded(word, rights) || nested(word))
         || (words.iter().any(lands) && !is(&READERS))
         || words.iter().any(nested)
         || (!is(&PRINTERS) && (0..words.len()).any(publishes_at))
@@ -670,7 +698,12 @@ fn runs_word(words: &[String], at: usize) -> bool {
         return false;
     }
     if !word.contains(['/', '\\', '.', '*']) {
-        return true;
+        // An order comes early, but for the script of a package tool: `pnpm --filter web deploy`.
+        let tool = [
+            "npm", "pnpm", "yarn", "bun", "npx", "bunx", "make", "just", "docker",
+        ];
+        let first = program(&words[0]);
+        return tool.contains(&first.as_str()) || (at <= 2 && first != "for");
     }
     let before = &words[..at];
     let Some(shell) = before
@@ -684,32 +717,6 @@ fn runs_word(words: &[String], at: usize) -> bool {
     let checks = SHELLS.contains(&program(&words[shell]).as_str())
         && between.iter().any(|word| word == "-n");
     !checks && between.iter().all(|word| word.starts_with('-'))
-}
-
-/// Whether `grep ^NAME= file` asks for one setting whose name speaks of nothing secret.
-fn reads_a_plain_setting(command: &str, words: &[String]) -> bool {
-    const SECRET: [&str; 14] = [
-        "KEY", "TOKEN", "SECRET", "PASS", "PWD", "URL", "URI", "DSN", "CRED", "AUTH", "PRIVATE",
-        "SALT", "COOKIE", "SESSION",
-    ];
-    if !matches!(command, "grep" | "rg") {
-        return false;
-    }
-    let mut rest = words[1..].iter().skip_while(|word| word.starts_with('-'));
-    let options = &words[1..words.len() - rest.clone().count()];
-    // The others turn the search round or print the lines about it.
-    let plain = |word: &String| word[1..].chars().all(|c| "EFhHnoqcm1".contains(c));
-    let name = rest
-        .next()
-        .and_then(|word| word.strip_prefix('^')?.strip_suffix('='));
-    let is_name = |name: &str| {
-        !name.is_empty()
-            && name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
-            && !SECRET.iter().any(|word| name.contains(word))
-    };
-    options.iter().all(plain)
-        && rest.all(|word| !word.starts_with('-'))
-        && name.is_some_and(is_name)
 }
 
 /// Where the program that does the work stands: behind assignments and what only runs it.
@@ -744,7 +751,7 @@ fn command_at(words: &[String]) -> usize {
 const MOST_RUNNER_WORDS: usize = 5;
 
 /// Whether a command prints a secret file or gives it on, not only looks whether it is there.
-fn shows_secret(command: &str, words: &[String]) -> bool {
+fn shows_secret(command: &str, words: &[String], rights: Rights) -> bool {
     let has = |wanted: &str| words.iter().any(|word| word == wanted);
     if NAMERS.contains(&command) || (command == "git" && has("check-ignore")) {
         return false;
@@ -769,9 +776,14 @@ fn shows_secret(command: &str, words: &[String]) -> bool {
     let mut others = words
         .iter()
         .enumerate()
-        .filter(|(at, _)| Some(*at) != first);
-    others.any(|(_, word)| names_secret(word))
+        // The program itself is no file it shows, but for `$(< a.pem)`.
+        .filter(|(at, word)| Some(*at) != first && (*at > 0 || word.contains('.')));
+    // Whoever may read settings may not send them away.
+    let sends = SENDERS.contains(&command) || (command == "git" && has("add"));
+    others.any(|(_, word)| guarded(word, rights) || (sends && names_settings(word)))
 }
+/// Programs that give a file to another computer.
+const SENDERS: [&str; 6] = ["curl", "wget", "scp", "rsync", "nc", "gh"];
 
 /// Whether a "deploy" in this command is but a name in it.
 fn only_names(command: &str, words: &[String]) -> bool {
@@ -1017,29 +1029,88 @@ const WORDS_OF_CODE: [&str; 4] = ["process.env", "import.meta.env", "deno.env", 
 /// Whether a word names a `.env*` or credentials file.
 #[must_use]
 pub fn names_secret(word: &str) -> bool {
+    names_settings(word) || names_key(word)
+}
+
+/// The parts of a word that may each be the name of a file, in lower case.
+fn parts(word: &str) -> impl Iterator<Item = String> {
+    word.split(['/', '\\', '=', ':', '@', ',', '{', '}'])
+        .map(str::to_ascii_lowercase)
+}
+
+fn ending_of(part: &str) -> &str {
+    part.rsplit_once('.').map_or("", |(_, ending)| ending)
+}
+
+/// Whether a word names a `.env*` file.
+fn names_settings(word: &str) -> bool {
+    parts(word).any(|part| {
+        let ending = ending_of(&part);
+        (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
+            || (ending == "env" && names_file(&part) && !WORDS_OF_CODE.contains(&part.as_str()))
+    })
+}
+
+/// Whether a word names a private key, the login of a tool or what this app keeps for itself.
+fn names_key(word: &str) -> bool {
     let slashed = word.replace('\\', "/");
     if slashed.ends_with("gh/hosts.yml") {
         return true;
     }
     if let Some((_, inside)) = slashed.split_once(OWN_FOLDER)
-        && (!inside.trim_start_matches('/').starts_with(GIVEN) || inside.contains(".."))
+        && (inside.contains("..")
+            || !GIVEN
+                .iter()
+                .any(|name| inside.trim_start_matches('/').starts_with(name)))
     {
         return true;
     }
-    word.split(['/', '\\', '=', ':', '@', ',', '{', '}'])
-        .any(|part| {
-            let part = part.to_ascii_lowercase();
-            let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
-            (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
-            || (ending == "env" && names_file(&part) && !WORDS_OF_CODE.contains(&part.as_str()))
-            || KEY_FILES.contains(&part.as_str())
+    parts(word).any(|part| {
+        let ending = ending_of(&part);
+        KEY_FILES.contains(&part.as_str())
             || (KEY_ENDINGS.contains(&ending) && names_file(&part))
             // With the token in it a child could answer in the user's place.
             || part == "orchestra-server.json"
             || (part.contains("credentials")
-                && !part.contains(char::is_whitespace)
+                && !part.contains(|c: char| c.is_whitespace() || "|()[]".contains(c))
                 && !TEXT_ENDINGS.contains(&ending))
-        })
+    })
+}
+
+/// Whether a word names a file the user is asked about. With full rights settings are read freely.
+fn guarded(word: &str, rights: Rights) -> bool {
+    names_key(word) || (rights == Rights::Asked && names_settings(word))
+}
+
+/// Programs that work on another computer.
+const FAR: [&str; 2] = ["ssh", "instabox"];
+/// Programs that change the file they are given.
+const CHANGERS: [&str; 6] = ["cp", "mv", "rm", "tee", "install", "truncate"];
+
+/// Whether a command changes the settings of another computer: what runs there may stop.
+fn changes_settings_there(text: &str) -> bool {
+    let plain = without_documents(text).replace(['"', '\''], " ");
+    let is = |word: &str, all: &[&str]| all.contains(&program(word).as_str());
+    if !plain.split_whitespace().any(|word| is(word, &FAR)) {
+        return false;
+    }
+    plain.split(['\n', ';', '&', '|']).any(|command| {
+        let mut targets = command.split('>').skip(1);
+        let written =
+            targets.any(|rest| rest.split_whitespace().next().is_some_and(names_settings));
+        let mut words = command.split_whitespace();
+        let in_place = is_in_place(command);
+        written
+            || (command.split_whitespace().any(names_settings)
+                && (in_place || words.any(|word| is(word, &CHANGERS))))
+    })
+}
+
+/// Whether `sed` or `perl` writes its result back into the file.
+fn is_in_place(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    words.any(|word| matches!(program(word).as_str(), "sed" | "perl"))
+        && words.any(|word| word.starts_with("-i"))
 }
 
 /// The simple commands of a shell text, each as its words without quotes. Good enough to
@@ -1225,7 +1296,7 @@ mod tests {
             "gh pr merge 11",
             "npm publish",
             "bash scripts/deploy/local.sh",
-            "cat .env",
+            "cat server.pem",
             "bash -c 'git push origin main'",
         ] {
             assert!(asks(command), "{command}");
