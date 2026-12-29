@@ -344,6 +344,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cv-tile[data-wide='true'] > header b {
+  flex-shrink: 1;
+  max-width: none;
+}
 .cv-tile > header small {
   display: flex;
   flex: 1;
@@ -459,6 +463,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* How a worker stands is read in full: what it knows makes way first, then its name. */
+  .cv-tile > header [data-role='worker'] ~ .cv-tile-mark {
+    flex-shrink: 0;
+  }
+  .cv-tile > header [data-role='worker'] ~ b {
+    flex-shrink: 1;
+  }
+  .cv-tile > header .cv-knows {
+    flex-shrink: 99999;
   }
   .cv-tile > header .cv-place[data-cloud='true'] {
     padding: 0 4px;
@@ -1245,7 +1259,15 @@
   flex-shrink: 0;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header b {
-  max-width: none;
+  /* Beside the face, however long it is. */
+  max-width: calc(100% - 56px);
+}
+.board-canvas[data-tiny='true'] .cv-knows {
+  font-size: 32px;
+}
+/* A low tile has room for few lines: how it stands comes before what it knows. */
+.board-canvas[data-tiny='true'] .cv-tile > header :is(.cv-knows, small) {
+  order: 1;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header small {
   flex-basis: 100%;

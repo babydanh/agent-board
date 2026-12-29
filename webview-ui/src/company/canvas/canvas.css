@@ -465,6 +465,19 @@
   font-size: 14px;
   font-weight: 600;
 }
+/* What a worker knows, beside its name: cut short, whole where one opens it */
+.cv-knows {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-idle-count {
+  flex: none;
+}
 .cv-idle:hover {
   background: var(--color-hover);
   color: var(--color-text);
@@ -2140,6 +2153,13 @@
 }
 .cv-lead .cv-name {
   font-size: 18px;
+}
+.cv-lead .cv-knows {
+  line-height: 17px;
+}
+/* The line it takes is one less for its last words. */
+.cv-lead .cv-knows ~ .cv-live {
+  -webkit-line-clamp: 1;
 }
 /* The longest thing it says of itself, "chờ duyệt kế hoạch", fits on the card. */
 .cv-lead .cv-state {

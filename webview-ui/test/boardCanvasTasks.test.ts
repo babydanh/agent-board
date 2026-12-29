@@ -188,19 +188,25 @@ describe('TC-TASK-05 taking what is over from the list', () => {
 });
 
 describe('TC-TASK-02 the mark on a tile', () => {
-  it('tells what is over from what never began', () => {
+  it('says of a worker whether it is free, at work or waits for the user', () => {
     const mark = (of: Orchestra) => markOf(of, givenTo(all, of.id));
     expect(mark(app)).toMatchObject({ state: 'run', words: 'Đang làm 1/2' });
-    expect(mark(web)).toMatchObject({ state: 'ask', words: 'Cần bạn' });
+    expect(mark(web)).toMatchObject({ state: 'ask', words: 'Chờ bạn' });
     const alone = { ...shop, jobs: [shop.jobs[0]] };
     const rested = worker('w1', 'App', { asleep: true });
     expect(markOf(rested, givenTo([alone, rested], 'w1'))).toMatchObject({
       state: 'done',
-      words: 'Xong',
+      words: 'Rảnh',
     });
-    expect(markOf(worker('w3', 'Kiểm'), undefined)).toMatchObject({ words: 'Chưa có việc' });
+    expect(markOf(worker('w3', 'Kiểm'), undefined)).toMatchObject({
+      state: 'rest',
+      words: 'Rảnh',
+    });
     const failed = { ...shop, jobs: [job('f', { state: 'failed', to: 'w1' })] };
-    expect(markOf(rested, givenTo([failed, rested], 'w1')).state).toBe('failed');
+    expect(markOf(rested, givenTo([failed, rested], 'w1'))).toMatchObject({
+      state: 'failed',
+      words: 'Rảnh, vừa hỏng',
+    });
     expect(markOf(worker('w1', 'App', { queued: true }), undefined).state).toBe('wait');
   });
 });

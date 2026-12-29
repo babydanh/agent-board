@@ -15,7 +15,7 @@ import type { DeskEntry } from './deskQueue.js';
 import { reasonOf } from './jobWords.js';
 import { loadOf, machineRows } from './machines.js';
 import { pushesOf, sameAsked } from './needs.js';
-import { machineOf, type Tally, tally, type Task, taskGroups } from './tasks.js';
+import { givenTo, machineOf, markOf, type Tally, tally, type Task, taskGroups } from './tasks.js';
 
 /** In the order work goes through them. */
 export const STAGES = ['wait', 'work', 'join', 'review', 'done'] as const;
@@ -298,6 +298,8 @@ export interface PartDetail {
   /** Its worker, while it is there. */
   worker?: Orchestra;
   who?: string;
+  /** What its worker does now, which may be another part. */
+  stands?: string;
   model?: string;
   /** Titles of the open parts it follows. */
   follows: string[];
@@ -358,6 +360,7 @@ export function detailOf(
     machine: machine ?? (begun ? '' : undefined),
     worker,
     who: worker || begun ? task.who : undefined,
+    stands: worker && markOf(worker, givenTo(orchestras, worker.id)).words,
     model: job.model ?? worker?.model,
     follows: isOver(job)
       ? []
