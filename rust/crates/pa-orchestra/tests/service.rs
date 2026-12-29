@@ -2248,6 +2248,17 @@ async fn new_workers_keep_to_the_limit_of_programs() {
     let all = lab.service.orchestras();
     let waiting = workers(&all).iter().filter(|w| w.queued).count();
     assert_eq!(waiting, 1, "{all:#?}");
+    // The part that has no place yet is not said to run.
+    let mut parts = states(&all, "o1");
+    parts.sort_by_key(|state| *state == JobState::Wait);
+    assert_eq!(parts, [JobState::Run, JobState::Wait]);
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    let why: Vec<&str> = project
+        .jobs
+        .iter()
+        .filter_map(|j| j.waits.as_deref())
+        .collect();
+    assert!(why.len() == 1 && why[0].starts_with("chờ chỗ"), "{why:?}");
     // The one above them answers all the same.
     lab.tell("o1", "ECHO nghe đây".to_owned()).await;
     lab.all("the answer", |all| said(all, "o1", "nghe đây"))

@@ -40,7 +40,7 @@ mod screen;
 mod seats;
 mod traced;
 pub(crate) use at_desk::place;
-pub(crate) use seats::places_held;
+pub(crate) use seats::{place_wanted, places_held};
 pub use seats::{refuse_busy, seat};
 mod history;
 mod mail;

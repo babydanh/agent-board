@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
 use crate::conductor::{
-    Conductor, Terms, Work, heavy_behind, heavy_waits, names_checker, places_held,
+    Conductor, Terms, Work, heavy_behind, heavy_waits, names_checker, place_wanted, places_held,
 };
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
@@ -194,7 +194,7 @@ impl Service {
             any = true;
             mark_elsewhere(state);
         }
-        any |= crate::conductor::share_waits(&mut state.conductors);
+        any |= mark_begun(state);
         if any {
             self.unsaved.notify_one();
         }
@@ -307,14 +307,12 @@ impl Service {
             }
             let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
             // Without a place it queues; `share_places` gives it one later.
-            let free = places_held(&state.conductors) < most;
+            let all = &state.conductors;
+            let free = places_held(all) < most && !place_wanted(all);
             state.conductors[at].allow_spawn(free);
             if let Some((work, effects)) = state.conductors[at].next_work(now) {
                 did = true;
                 self.record(&id, "giao", work.text());
-                if let Some(giver) = state.find(&work.from) {
-                    giver.started_below(&work.job, work.head.as_deref(), now);
-                }
                 for effect in effects {
                     self.carry_out(state, &id, effect);
                 }
@@ -345,6 +343,19 @@ fn refuse_unplaced(state: &mut State) -> bool {
         state.conductors[at].reported(job, "App", &Err(why.clone()), now_ms());
     }
     true
+}
+
+/// Says of each part given below whether its worker is at it or what it waits for: one without a
+/// place for its program has not started.
+pub(super) fn mark_begun(state: &mut State) -> bool {
+    let begun: Vec<_> = state.conductors.iter().flat_map(Conductor::begun).collect();
+    let mut any = false;
+    for (from, job, head) in begun {
+        any |= state
+            .find(&from)
+            .is_some_and(|giver| giver.started_below(&job, head.as_deref(), now_ms()));
+    }
+    any | crate::conductor::share_waits(&mut state.conductors)
 }
 
 /// Writes on each worker what it has on another machine.

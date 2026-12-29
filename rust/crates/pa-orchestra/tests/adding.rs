@@ -128,6 +128,23 @@ fn the_heavy_work_that_waited_longest_goes_first() {
     assert!(!pa_orchestra::conductor::heavy_behind(&all, 0, |at| at != 1));
 }
 
+/// Three may work at once: who waited longest gets the place that is free, not who stands first.
+#[test]
+fn the_free_place_goes_to_who_waited_longest() {
+    let waiting = |id: &str, since: i64| {
+        let mut c = Conductor::new(id, id, "/tmp/x", 0);
+        c.make_worker("o1");
+        seat(std::slice::from_mut(&mut c), 0, 0);
+        c.queue_work(work(id, &json!({ "since": since })));
+        c.next_work(since).unwrap();
+        c
+    };
+    let mut all = [waiting("w1", 20), waiting("w2", 10)];
+    let told = seat(&mut all, 1, 30);
+    let started: Vec<&str> = told.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(started, ["w2"]);
+}
+
 /// The one above says something about work that was given: it is read now, or with the work.
 #[test]
 fn a_word_about_given_work_reaches_who_has_it() {

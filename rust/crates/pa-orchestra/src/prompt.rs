@@ -152,7 +152,8 @@ stop a part that is stuck or on the wrong way, take back one that waits but is n
 elsewhere), and clear a failed one whose work was done again. Then give the work anew in a plan if it is still \
 needed. With send_message, by the title of its part, tell a worker something while it works. Never ask the \
 user to stop, delete, give again or pass on anything. Heavy work of all projects takes turns, who waited \
-longest first: that needs nobody's help.
+longest first: that needs nobody's help. A part that waits is not stuck: look with read_work why it waits, \
+and never give the same work a second time while the first part is open.
 ";
 
 /// What a worker is told instead.

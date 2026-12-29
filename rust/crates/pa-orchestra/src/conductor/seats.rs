@@ -34,17 +34,25 @@ pub(crate) fn places_held(all: &[Conductor]) -> usize {
     all.iter().filter(|one| one.holds_place()).count()
 }
 
-/// Starts the conductors that wait, gives the free places to the workers that do, makes room by
+/// Whether a worker waits for a place already: new work does not take the next one from it.
+pub(crate) fn place_wanted(all: &[Conductor]) -> bool {
+    let waits = |one: &Conductor| one.waits_for_seat() && one.needs_place();
+    all.iter().any(waits)
+}
+
+/// Starts the conductors that wait, gives the free places to the workers that do, longest wait
+/// first, makes room by
 /// closing idle ones, and tells the others whether their next message may start a program. What to
 /// write is by conductor id.
 pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effect>)> {
     let mut free = (most as usize).saturating_sub(places_held(all));
     let mut leaving = all.iter().filter(|one| one.leaving()).count();
     let mut told = Vec::new();
-    for at in 0..all.len() {
-        if !all[at].waits_for_seat() {
-            continue;
-        }
+    let mut waiting: Vec<usize> = (0..all.len())
+        .filter(|at| all[*at].waits_for_seat())
+        .collect();
+    waiting.sort_by_key(|at| all[*at].since());
+    for at in waiting {
         let needs = all[at].needs_place();
         if free > 0 || !needs {
             free -= usize::from(needs);

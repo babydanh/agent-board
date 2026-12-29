@@ -1330,7 +1330,7 @@ impl Service {
                 self.carry_out(state, &id, effect);
             }
         }
-        any
+        any | tree::mark_begun(state)
     }
 
     /// How many children may work on this computer at once.

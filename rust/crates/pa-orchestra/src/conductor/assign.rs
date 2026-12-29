@@ -25,6 +25,7 @@ const LEFT_OUT: &str =
 const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
+const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc trên máy này";
 const NOT_THERE: &str = "Thợ không còn giữ phần này: giao lại bằng một phần mới";
 const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
@@ -175,6 +176,11 @@ pub fn share_waits(all: &mut [Conductor]) -> bool {
     let mut waits = std::collections::HashMap::new();
     for one in all.iter() {
         let doing = one.doing.as_ref().and_then(title);
+        if one.waits_for_seat() {
+            for work in one.doing.iter().flat_map(Work::jobs) {
+                waits.insert((work.from.clone(), work.job.clone()), NO_PLACE.to_owned());
+            }
+        }
         for work in &one.inbox {
             let why = match (&doing, &heavy) {
                 (Some((what, _)), _) => format!("{} đang làm «{what}»", one.name),
@@ -300,6 +306,21 @@ impl Conductor {
             Some(Due { to, work })
         });
         due.collect()
+    }
+
+    /// When the work it has was given to it; 0 for what the user says to it.
+    pub(super) fn since(&self) -> i64 {
+        self.doing.as_ref().map_or(0, |work| work.since)
+    }
+
+    /// The jobs its program works on, with who gave them. None while it waits for a place.
+    pub(crate) fn begun(&self) -> Vec<(String, String, Option<String>)> {
+        if self.waits_for_seat() {
+            return Vec::new();
+        }
+        let jobs = self.doing.iter().flat_map(Work::jobs);
+        let told = |work: &Work| (work.from.clone(), work.job.clone(), work.head.clone());
+        jobs.map(told).collect()
     }
 
     /// Whether it holds this work, waiting or under way.
@@ -698,7 +719,13 @@ impl Conductor {
     }
 
     /// The work for this job has started below, from the commit `head`.
-    pub fn started_below(&mut self, job_id: &str, head: Option<&str>, now: i64) {
+    /// `true` when it had not started before.
+    pub fn started_below(&mut self, job_id: &str, head: Option<&str>, now: i64) -> bool {
+        let waits =
+            |job: &crate::job::Entry| job.wire.id == job_id && job.wire.state == JobState::Wait;
+        if !self.jobs.iter().any(waits) {
+            return false;
+        }
         if let Some(terms) = self.terms.get_mut(job_id) {
             terms.end = None;
             if terms.head.is_none() {
@@ -711,6 +738,7 @@ impl Conductor {
             job.wire.started_at = Some(now);
             self.changed();
         }
+        true
     }
 
     /// Keeps what the one below had checked out when it reported.
