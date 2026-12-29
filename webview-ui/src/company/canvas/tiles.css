@@ -551,6 +551,14 @@
 .cv-held > summary::-webkit-details-marker {
   display: none;
 }
+.cv-held > summary::after {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  content: '›';
+}
+.cv-held[open] > summary::after {
+  rotate: 90deg;
+}
 .cv-held > summary > span {
   min-width: 0;
   overflow-wrap: anywhere;

@@ -64,7 +64,7 @@ export interface Tally {
   failed: number;
   /**
    * New and not done: kept out of `total`, so that adding work does not take the bar back. None
-   * while all of it is new: there is no older whole to hold on to.
+   * when all that is older is done: the bar would be full with work still to do.
    */
   added: number;
   /** Open parts whose title is open more than once. */
@@ -117,6 +117,8 @@ const QUIET_MS = 15 * MINUTE_MS;
 /** The part it follows is not over yet. */
 const AFTER = { key: 'after', words: 'chờ phần trước xong' };
 const NO_PROGRAM = 'chờ chỗ chạy';
+/** As the engine says it of a plan that was not let run. */
+const NOT_PRESSED = 'chờ người dùng bấm Chạy';
 
 /** What the app says it waits for, as words that begin with "chờ". */
 function phrase(waits: string): string {
@@ -124,16 +126,25 @@ function phrase(waits: string): string {
   return waits.startsWith('chờ ') ? waits : `chờ: ${waits}`;
 }
 
+/** One group for one kind of reason, whichever work is in the way now: its list then stays open. */
+function kindOf(waits: string): string {
+  if (/^(máy đang chạy )?việc nặng «/.test(waits)) return 'heavy';
+  return /^(.*?) đang làm «/.exec(waits)?.[0] ?? waits;
+}
+
 /** Why a part waits: what its own line says, and what parts with the same reason say together. */
 function whyItWaits(job: OrchestraJob, jobs: readonly OrchestraJob[], who: string) {
   const after = jobs.find((one) => job.after.includes(one.id) && !isOver(one));
-  if (after) return { said: `sau: ${after.title}`, hold: AFTER };
+  if (after && job.waits !== NOT_PRESSED) return { said: `sau: ${after.title}`, hold: AFTER };
   const busy = jobs.find(
     (one) => one !== job && one.to !== undefined && one.to === job.to && isOn(one),
   );
   const free = job.machine === undefined ? 'chờ lượt' : `chờ chỗ ở ${job.machine}`;
-  const words = phrase(job.waits ?? (busy ? `${who} đang làm «${busy.title}»` : free));
-  return { said: busy ? `sau: ${busy.title}` : (job.waits ?? free), hold: { key: words, words } };
+  const waits = job.waits ?? (busy ? `${who} đang làm «${busy.title}»` : free);
+  return {
+    said: busy ? `sau: ${busy.title}` : (job.waits ?? free),
+    hold: { key: kindOf(waits), words: phrase(waits) },
+  };
 }
 
 function about(job: OrchestraJob): string | undefined {
@@ -236,29 +247,30 @@ const sameWork = (title: string) => title.trim().toLocaleLowerCase('vi');
 const isOpen = ({ state }: Pick<Task, 'state'>) =>
   state === 'run' || state === 'ask' || state === 'wait';
 
-/** Marks what is open twice, and what does not belong to the whole. */
+/** Marks what is open twice, and what does not belong to the whole. `tasks` as they were given. */
 function weigh(tasks: Task[]): Task[] {
   const open = new Map<string, number>();
-  const again = new Set<string>();
-  for (const task of tasks) {
+  /** Where the last part of this title stands that makes good what failed before it. */
+  const again = new Map<string, number>();
+  tasks.forEach((task, at) => {
     const key = sameWork(task.title);
     if (isOpen(task)) open.set(key, (open.get(key) ?? 0) + 1);
-    if (isOpen(task) || task.state === 'done') again.add(key);
-  }
-  return tasks.map((task) => {
+    if (isOpen(task) || task.state === 'done') again.set(key, at);
+  });
+  return tasks.map((task, at) => {
     const key = sameWork(task.title);
     const twins = isOpen(task) ? open.get(key)! : 1;
     return {
       ...task,
       twins: twins > 1 ? twins : undefined,
-      spare: task.state === 'stopped' || (task.state === 'failed' && again.has(key)),
+      spare: task.state === 'stopped' || (task.state === 'failed' && (again.get(key) ?? -1) > at),
     };
   });
 }
 
 export function tally(tasks: readonly Task[]): Tally {
   const counted = tasks.filter((task) => !task.spare);
-  const older = counted.some((task) => !task.isNew);
+  const older = counted.some((task) => !task.isNew && task.state !== 'done');
   const fresh = older ? counted.filter((task) => task.isNew && task.state !== 'done') : [];
   const of = (state: JobState) => counted.filter((task) => task.state === state).length;
   return {

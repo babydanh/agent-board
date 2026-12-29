@@ -335,3 +335,51 @@ describe('TC-TALLY-12 what is remembered', () => {
     expect(Object.keys(markSeen(seen, [film([job('a')])], NOW))).toEqual(['film']);
   });
 });
+
+describe('TC-TALLY-13 a new round after one that is over', () => {
+  it('is not full: what was done before does not hide what was just given', () => {
+    const jobs = [job('a', { state: 'done' }), job('b'), job('c', { state: 'wait' })];
+    const [group] = taskGroups([film(jobs)], { added: new Set(['film:b', 'film:c']) });
+    expect([group.done, group.total, group.added]).toEqual([1, 3, 0]);
+  });
+});
+
+describe('TC-TALLY-14 what failed after it was once done', () => {
+  it('counts as failed: only a part given later makes it good', () => {
+    const done = job('a', { state: 'done', title: 'Chạy test' });
+    const failed = job('b', { state: 'failed', title: 'Chạy test' });
+    const [worse] = taskGroups([film([done, failed])]);
+    expect([worse.done, worse.total, worse.failed]).toEqual([1, 2, 1]);
+    const [better] = taskGroups([film([failed, done])]);
+    expect([better.done, better.total, better.failed]).toEqual([1, 1, 0]);
+  });
+});
+
+describe('TC-TALLY-15 a group of parts that wait', () => {
+  const held = (waits: string) => {
+    const two = ['h1', 'h2'].map((id) => job(id, { state: 'wait', waits }));
+    const [entry] = heldBy(taskGroups([film(two)])[0].tasks);
+    return 'tasks' in entry ? entry : undefined;
+  };
+
+  it('stays the same group, and so open, when another work holds it up', () => {
+    const first = held(HEAVY);
+    const next = held('máy đang chạy việc nặng «Dựng bản» của Film');
+    const asked = held('việc nặng «Dựng bản» của Film đang chờ người dùng trả lời');
+    expect(first?.key).toBeDefined();
+    expect([next?.key, asked?.key]).toEqual([first?.key, first?.key]);
+    expect(next?.words).toContain('Dựng bản');
+    expect(held('w1 đang làm «A»')?.key).toBe(held('w1 đang làm «B»')?.key);
+    expect(held('w1 đang làm «A»')?.key).not.toBe(held('w2 đang làm «A»')?.key);
+  });
+
+  it('says that the user is to press, also of parts that follow another', () => {
+    const waits = 'chờ người dùng bấm Chạy';
+    const jobs = [
+      job('a', { state: 'wait', waits }),
+      job('b', { state: 'wait', waits, after: ['a'] }),
+    ];
+    const [entry] = heldBy(taskGroups([film(jobs)])[0].tasks);
+    expect(entry).toMatchObject({ words: waits, tasks: [{ jobId: 'a' }, { jobId: 'b' }] });
+  });
+});
