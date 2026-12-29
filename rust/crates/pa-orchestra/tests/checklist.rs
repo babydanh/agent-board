@@ -2,7 +2,7 @@
 //! starts is a job of its own, and the work is not over before the last one has been heard.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pa_orchestra::conductor::{Conductor, Effect, Work, share_steps};
+use pa_orchestra::conductor::{Conductor, Effect, Work, share_steps, share_waits};
 use pa_orchestra::wire::{ChatBody, JobState};
 use serde_json::{Value, json};
 
@@ -149,4 +149,60 @@ fn a_turn_that_never_comes_after_a_subagent_is_not_waited_for_long() {
     feed(&mut c, g, &ended, 6);
     c.tick(20_000, 60_000);
     assert!(c.finished_work().is_some());
+}
+
+/// A conductor whose jobs were given to workers below it.
+fn gave(id: &str, name: &str, jobs: &Value) -> Conductor {
+    let mut saved = serde_json::to_value(Conductor::new(id, name, "/tmp/x", 0).saved()).unwrap();
+    saved["jobs"] = jobs.clone();
+    Conductor::restore(serde_json::from_value(saved).unwrap())
+}
+
+fn worker(id: &str, above: &str, work: &[(&str, bool)]) -> Conductor {
+    let mut c = Conductor::new(id, id, "/tmp/x", 0);
+    c.make_worker(above);
+    for (job, heavy) in work {
+        let work = json!({ "from": above, "job": job, "text": "Làm", "heavy": heavy });
+        c.queue_work(serde_json::from_value::<Work>(work).unwrap());
+    }
+    c
+}
+
+#[test]
+fn a_part_that_waits_says_for_what() {
+    let job = |id: &str, title: &str, to: &str, state: &str| json!({ "id": id, "title": title, "after": [], "state": state, "tail": [], "to": to });
+    let shop = gave(
+        "o1",
+        "Salesbot",
+        &json!([job("j1", "Chạy cả test", "Web", "run")]),
+    );
+    let films = json!([
+        job("j1", "Quay phim", "Phim", "wait"),
+        job("j2", "Sửa nút", "App", "run"),
+        job("j3", "Sửa chữ", "App", "wait"),
+    ]);
+    let films = gave("o2", "LamThem", &films);
+    let mut web = worker("Web", "o1", &[("j1", true)]);
+    web.next_work(1).unwrap();
+    let mut app = worker("App", "o2", &[("j2", false), ("j3", false)]);
+    app.next_work(1).unwrap();
+    let mut all = [shop, films, web, worker("Phim", "o2", &[("j1", true)]), app];
+    assert!(share_waits(&mut all));
+    assert!(!share_waits(&mut all), "nothing new");
+    let why = |one: &Conductor| -> Vec<Option<String>> {
+        one.view().jobs.into_iter().map(|job| job.waits).collect()
+    };
+    assert_eq!(why(&all[0]), [None]);
+    assert_eq!(
+        why(&all[1]),
+        [
+            Some("máy đang chạy việc nặng «Chạy cả test» của Salesbot".to_owned()),
+            None,
+            Some("App đang làm «Sửa nút»".to_owned()),
+        ]
+    );
+    // The heavy one is over: it waits for nothing but its turn.
+    all[2] = worker("Web", "o1", &[]);
+    assert!(share_waits(&mut all));
+    assert_eq!(why(&all[1])[0], None);
 }

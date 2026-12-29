@@ -126,6 +126,7 @@ impl Entry {
             changes: None,
             proofs: Vec::new(),
             steps: Vec::new(),
+            waits: None,
             ask: None,
             started_at: None,
             ended_at: None,

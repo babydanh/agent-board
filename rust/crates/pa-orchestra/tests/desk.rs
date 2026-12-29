@@ -171,7 +171,8 @@ async fn all_that_waits_is_one_list_and_survives_a_restart() {
     let talk = serde_json::to_string(&lab.service.orchestra("o5").unwrap().chat).unwrap();
     assert!(talk.contains("Đã vẽ xong") && !talk.contains("lavish"));
     // One that is put off goes last.
-    let first = items[0].id.clone();
+    let kept = items.iter().find(|item| item.kind != Kind::Permission);
+    let first = kept.unwrap().id.clone();
     lab.service.put_off(&first, true).unwrap();
     assert_eq!(lab.service.desk().items[4].id, first);
 

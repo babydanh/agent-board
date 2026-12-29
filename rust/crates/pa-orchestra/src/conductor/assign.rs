@@ -139,6 +139,48 @@ pub fn share_steps(all: &mut [Conductor]) -> bool {
     new
 }
 
+/// Puts on each job given below why who has it does not start on it yet. `true` when any changed.
+pub fn share_waits(all: &mut [Conductor]) -> bool {
+    let title = |work: &Work| {
+        let giver = all.iter().find(|c| c.id == work.from)?;
+        let job = giver.jobs.iter().find(|job| job.wire.id == work.job)?;
+        Some((job.wire.title.clone(), giver.name.clone()))
+    };
+    let heavy = all.iter().find_map(|c| {
+        let at_work = c.doing.iter().flat_map(Work::jobs);
+        at_work.filter(|work| work.heavy).find_map(title)
+    });
+    let mut waits = std::collections::HashMap::new();
+    for one in all.iter() {
+        let doing = one.doing.as_ref().and_then(title);
+        for work in &one.inbox {
+            let why = match (&doing, &heavy) {
+                (Some((what, _)), _) => format!("{} đang làm «{what}»", one.name),
+                (None, Some((what, whose))) if work.heavy => {
+                    format!("máy đang chạy việc nặng «{what}» của {whose}")
+                }
+                _ => continue,
+            };
+            waits.insert((work.from.clone(), work.job.clone()), why);
+        }
+    }
+    let mut new = false;
+    for giver in all {
+        let mut told = false;
+        for job in &mut giver.jobs {
+            let why = waits.remove(&(giver.id.clone(), job.wire.id.clone()));
+            let why = why.filter(|_| job.wire.state == JobState::Wait);
+            told |= job.wire.waits != why;
+            job.wire.waits = why;
+        }
+        if told {
+            giver.changed();
+        }
+        new |= told;
+    }
+    new
+}
+
 /// A job given below that may start now.
 #[derive(Debug)]
 pub struct Due {

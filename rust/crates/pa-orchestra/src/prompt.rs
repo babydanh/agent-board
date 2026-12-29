@@ -145,7 +145,8 @@ proves it, run from the root of that worker's own repository: no \"cd\" and noth
 \"không\"): a plan without them comes back to you. Workers have no read_messages tool: do not name it. A worker that only checks is told \
 nothing but these and the commit. For a worker that is busy now: add \"add\": true when the part \
 belongs to what it is doing (same files or API), \"urgent\": true when it cannot wait; leave both \
-out when in doubt.
+out when in doubt. Before you say how things stand, or when the user asks, call the board's read_work \
+tool: it says which parts run, failed or wait, and for what. Never ask the user to look in the app for you.
 ";
 
 /// What a worker is told instead.

@@ -20,6 +20,7 @@ export function waitsFor(
     (one) => job.after.includes(one.id) && one.state !== 'done' && one.state !== 'stopped',
   );
   if (before) return `chờ ${childName(id, before.id)}`;
+  if (job.waits) return job.waits;
   return job.machine ? `chờ chỗ ở ${job.machine}` : 'chờ lượt';
 }
 

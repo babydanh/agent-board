@@ -191,6 +191,7 @@ impl Service {
             any = true;
             mark_elsewhere(state);
         }
+        any |= crate::conductor::share_waits(&mut state.conductors);
         if any {
             self.unsaved.notify_one();
         }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::{Service, lock, now_ms};
 use crate::contract::desk::{self as wire, Item, Kind};
-use crate::desk::{DROP, Desk};
+use crate::desk::{DROP, Desk, page_file};
 use crate::lavish;
 use crate::store;
 use crate::wire::Command;
@@ -155,12 +155,15 @@ impl Service {
     }
 
     fn done_with(self: &Arc<Self>, item: &Item) {
-        if item.kind == Kind::Page {
-            let file = item.id.rsplit_once('/').map_or("", |(_, file)| file);
-            let _ = self.with(&item.owner, |one, _| {
-                one.drop_page(file);
-                Ok(Vec::new())
+        if let Some(file) = page_file(item) {
+            // Also of the worker that drew it: it was one question.
+            let mut state = lock(&self.state);
+            let theirs = state.conductors.iter_mut().filter(|one| {
+                one.id() == item.owner || one.is_worker() && one.parent() == Some(&item.owner)
             });
+            theirs.for_each(|one| one.drop_page(file));
+            drop(state);
+            self.unsaved.notify_one();
         }
         lock(&self.desk).desk.forget(&item.id);
         self.ring();

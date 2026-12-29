@@ -82,6 +82,13 @@ describe('TC-TASK-01 the list of work', () => {
     expect(group.tasks[1].at).toBe('conductor:w1');
   });
 
+  it('says what the app holds a part for', () => {
+    const waits = 'máy đang chạy việc nặng «Chạy cả test» của Salesbot';
+    const held = one('film', { jobs: [job('film', { state: 'wait', to: 'w3', waits })] });
+    const [{ tasks }] = taskGroups([held, worker('w3', 'Quay phim')]);
+    expect(tasks[0].note).toBe(`Quay phim · ${waits}`);
+  });
+
   it('counts the steps a worker marked and names its own subagents after them', () => {
     const now = group.tasks[1];
     expect([now.done, now.total]).toEqual([1, 2]);

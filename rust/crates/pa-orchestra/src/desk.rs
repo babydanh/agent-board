@@ -97,6 +97,12 @@ fn text_of(item: &ChatItem) -> &str {
     }
 }
 
+/// The file of an item that is a page.
+pub(crate) fn page_file(item: &Item) -> Option<&str> {
+    let file = item.id.rsplit_once('/').map(|(_, file)| file);
+    file.filter(|_| item.kind == Kind::Page)
+}
+
 /// What one conductor or worker waits for now.
 fn waiting(
     one: &Conductor,
@@ -169,7 +175,19 @@ impl Desk {
             .iter()
             .flat_map(|one| {
                 let above = one.parent().filter(|_| one.is_worker()).and_then(name);
-                waiting(one, above.unwrap_or_else(|| one.name()), url, now)
+                let mut found = waiting(one, above.unwrap_or_else(|| one.name()), url, now);
+                // Its conductor shows the same page: it is answered there.
+                let giver = all
+                    .iter()
+                    .find(|c| one.is_worker() && one.parent() == Some(c.id()));
+                let shown = |item: &Item| {
+                    let file = page_file(item);
+                    giver.is_some_and(|c| {
+                        c.pages().iter().any(|page| Some(&*page.named.file) == file)
+                    })
+                };
+                found.retain(|item| !shown(item));
+                found
             })
             .collect();
         self.follow_backs(all, &items);

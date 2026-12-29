@@ -86,6 +86,7 @@ fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
 /// Every field is named here: a new one does not compile until it is decided whether a viewer
 /// may read it.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one line for each field")]
 fn a_viewer_reads_only_what_was_chosen_for_them() {
     let mut orchestra = sample();
     orchestra.mode = Some("cloud".to_owned());
@@ -108,6 +109,12 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         text: Some("khoá ở C:/Users/An/.env".to_owned()),
         ..Default::default()
     }];
+    orchestra.jobs[0].steps = vec![pa_orchestra::wire::Step {
+        text: "đọc C:/Users/An/.env".to_owned(),
+        state: pa_orchestra::wire::JobState::Run,
+    }];
+    // It names another project.
+    orchestra.jobs[0].waits = Some("máy đang chạy việc nặng của Salesbot".to_owned());
     orchestra.rules = Some("đừng đụng C:/Users/An/.env".to_owned());
     orchestra.habit = Some(pa_orchestra::wire::Habit {
         name: "khoa".to_owned(),
@@ -173,7 +180,10 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
             report,
             proofs,
             changes: _,
+            steps,
+            waits,
         } = job;
+        assert_eq!((steps, waits), (Vec::new(), None));
         assert_eq!(report, None);
         assert_eq!(proofs, []);
         assert_eq!(tail, Vec::<String>::new());

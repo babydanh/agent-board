@@ -101,3 +101,27 @@ fn a_question_of_another_job_does_not_take_the_place_of_the_one_asked_back() {
     let all = items(&mut desk, &c);
     assert!(all.iter().all(|item| item.id != id), "asked anew: {all:?}");
 }
+
+#[test]
+fn a_page_of_a_worker_that_its_conductor_shows_too_stands_there_once() {
+    let page =
+        "```lavish\n{\"file\":\"a.html\",\"title\":\"Hai bản\",\"question\":\"Bản nào?\"}\n```";
+    let mut above = Conductor::new("o1", "Shop", "/tmp/x", 0);
+    let mut worker = Conductor::new("w1", "Web", "/tmp/x", 0);
+    worker.make_worker("o1");
+    let mut desk = Desk::default();
+    let mut shows = |all: &[Conductor]| -> Vec<String> {
+        let found = desk.items(all, &|_, _| String::new(), 9);
+        found.into_iter().map(|item| item.owner).collect()
+    };
+    let generation = spawned(&worker.send("Vẽ", None, 1).unwrap());
+    feed(&mut worker, generation, &init());
+    feed(&mut worker, generation, &said(page));
+    let mut all = [Conductor::restore(above.saved()), worker];
+    assert_eq!(shows(&all), ["w1"], "nobody else shows it yet");
+    let generation = spawned(&above.send("Vẽ", None, 1).unwrap());
+    feed(&mut above, generation, &init());
+    feed(&mut above, generation, &said(page));
+    all[0] = above;
+    assert_eq!(shows(&all), ["o1"]);
+}

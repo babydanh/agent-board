@@ -215,6 +215,9 @@ pub struct Job {
     /// Its steps, as who does it marked them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Why it has not started, when that is no part before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
 }
 
 /// One part of a plan the user has not answered.

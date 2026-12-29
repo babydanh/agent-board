@@ -71,6 +71,7 @@ function whyItWaits(job: OrchestraJob, jobs: readonly OrchestraJob[]): string {
     jobs.find((one) => job.after.includes(one.id) && !isOver(one)) ??
     jobs.find((one) => one !== job && one.to !== undefined && one.to === job.to && isOn(one));
   if (before) return `sau: ${before.title}`;
+  if (job.waits) return job.waits;
   return job.machine === undefined ? 'chờ lượt' : `chờ chỗ ở ${job.machine}`;
 }
 

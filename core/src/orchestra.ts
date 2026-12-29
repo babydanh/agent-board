@@ -55,6 +55,8 @@ export interface OrchestraStep {
 export interface OrchestraJob {
   /** What who does it marked: to come, under way, over. */
   steps?: OrchestraStep[];
+  /** Why it has not started, when that is no part before it. */
+  waits?: string;
   /** What the app saw that proves it, oldest first, over all its attempts. */
   proofs?: OrchestraProof[];
   /** The last thing a child on another machine said. */
