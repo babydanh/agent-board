@@ -29,9 +29,8 @@ impl Load {
         };
         let whole = whole.saturating_sub(whole_before);
         let idle = idle.saturating_sub(idle_before).min(whole);
-        if whole > 0 {
-            let used = u32::try_from((whole - idle) * 100 / whole).unwrap_or(100);
-            self.weigh(used, now);
+        if let Some(used) = ((whole - idle) * 100).checked_div(whole) {
+            self.weigh(u32::try_from(used).unwrap_or(100), now);
         }
         self.held.is_some()
     }
