@@ -382,13 +382,18 @@ impl Work {
         self.broken || self.stopped
     }
 
-    /// Whether its session is to be told to go on with it, before the `lines` that wait, as the
-    /// close of the app cut it off: not when these give it that work, or say so already.
-    pub(super) fn is_cut_off(&self, lines: &[String]) -> bool {
+    /// Its session is told to go on with it, as the close of the app cut it off: not when the
+    /// `lines` that wait give it that work, or say so already.
+    pub(super) fn go_on(&self, lines: &mut Vec<String>) {
         let quoted = json!(self.text).to_string();
         let given = &quoted[1..quoted.len() - 1];
         let told = |line: &String| line.contains(given) || line.contains(super::GO_ON);
-        !self.stopped && !lines.iter().any(told)
+        if self.stopped || lines.iter().any(told) {
+            return;
+        }
+        let words = json!({ "role": "user", "content": super::GO_ON });
+        // First: a word of the user that waits is no order to go on.
+        lines.insert(0, json!({ "type": "user", "message": words }).to_string());
     }
 
     /// What the one above asked for.
