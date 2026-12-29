@@ -6,7 +6,7 @@ import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
 import { addedSince, markSeen } from '../src/company/canvas/added.js';
 import { conductorItem } from '../src/company/canvas/canvasModel.js';
 import { TaskPanel } from '../src/company/canvas/TaskPanel.js';
-import { givenTo, headWords, heldBy, taskGroups } from '../src/company/canvas/tasks.js';
+import { givenTo, headWords, heldBy, taskGroups, unplaced } from '../src/company/canvas/tasks.js';
 import { Tile } from '../src/company/canvas/Tile.js';
 import { ClientContext } from '../src/orchestra/hooks.js';
 import { Panel } from '../src/orchestra/Panel.js';
@@ -256,5 +256,32 @@ describe('TC-TALLY-08 bold in the talk at the side', () => {
     expect(html).toContain('<strong>xong &lt;img src=x&gt;</strong>');
     expect(html).toContain('src/**/a.ts');
     expect(html).not.toContain('<img src=x>');
+  });
+});
+
+describe('TC-TALLY-09 the same on every card and in the talk', () => {
+  const given = film([job('a', { to: 'w1' })]);
+  const queued = worker('w1', { queued: true });
+
+  it('turns a part without a program into one that waits, and leaves the rest as they were', () => {
+    const [shown] = unplaced([given, queued]);
+    expect(shown.jobs[0]).toMatchObject({ state: 'wait', waits: 'chờ chỗ chạy' });
+    const card = conductorItem(shown, null).face;
+    expect(card.kids?.[0].state).toBe('wait');
+    const all = [given, worker('w1')];
+    expect(unplaced(all)).toBe(all);
+  });
+
+  it('says so in the talk at the side', () => {
+    const talk = { ...given, chat: [{ id: 'c1', at: 1, kind: 'job' as const, jobId: 'a' }] };
+    const { client } = connect([talk, queued]);
+    const html = renderToStaticMarkup(
+      createElement(
+        ClientContext,
+        { value: client },
+        createElement(Panel, { orchestra: talk, onOpen: noop, onClose: noop }),
+      ),
+    );
+    expect(html).toContain('aria-label="Việc a, chờ"');
   });
 });

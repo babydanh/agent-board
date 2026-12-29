@@ -121,8 +121,6 @@ function phrase(waits: string): string {
   return waits.startsWith('chờ ') ? waits : `chờ: ${waits}`;
 }
 
-const heldFor = (said: string, words = phrase(said)) => ({ said, hold: { key: words, words } });
-
 /** Why a part waits: what its own line says, and what parts with the same reason say together. */
 function whyItWaits(job: OrchestraJob, jobs: readonly OrchestraJob[], who: string) {
   const after = jobs.find((one) => job.after.includes(one.id) && !isOver(one));
@@ -132,7 +130,7 @@ function whyItWaits(job: OrchestraJob, jobs: readonly OrchestraJob[], who: strin
   );
   const free = job.machine === undefined ? 'chờ lượt' : `chờ chỗ ở ${job.machine}`;
   const words = phrase(job.waits ?? (busy ? `${who} đang làm «${busy.title}»` : free));
-  return heldFor(busy ? `sau: ${busy.title}` : (job.waits ?? free), words);
+  return { said: busy ? `sau: ${busy.title}` : (job.waits ?? free), hold: { key: words, words } };
 }
 
 function about(job: OrchestraJob): string | undefined {
@@ -180,7 +178,7 @@ export function clocksOf(
   worker: Orchestra | undefined,
   now: number | undefined,
 ): Pick<Task, 'ran' | 'quiet'> {
-  if (now === undefined || job.state !== 'run' || worker?.queued) return {};
+  if (now === undefined || job.state !== 'run') return {};
   const ran = job.startedAt === undefined ? undefined : spanOf(now - job.startedAt);
   const sign = worker && lastSign(job, worker);
   const silent = sign ? now - sign : 0;
@@ -197,13 +195,6 @@ export function timingOf(
   return [ran, quiet].filter(Boolean).join(' · ') || undefined;
 }
 
-function stateOf(job: OrchestraJob, worker: Orchestra | undefined): JobState {
-  if (job.state !== 'run') return job.state;
-  if (asks(worker)) return 'ask';
-  // Its worker has no program yet: nothing runs.
-  return worker?.queued ? 'wait' : 'run';
-}
-
 function taskOf(
   job: OrchestraJob,
   giver: Orchestra,
@@ -218,13 +209,8 @@ function taskOf(
       )
     : [];
   const who = worker?.name ?? childName(giver.id, job.id);
-  const state = stateOf(job, worker);
-  const why =
-    state !== 'wait'
-      ? undefined
-      : job.state === 'run'
-        ? heldFor(job.waits ?? NO_PROGRAM)
-        : whyItWaits(job, giver.jobs, who);
+  const state = job.state === 'run' && asks(worker) ? 'ask' : job.state;
+  const why = state === 'wait' ? whyItWaits(job, giver.jobs, who) : undefined;
   return {
     jobId: job.id,
     title: job.title,
@@ -333,10 +319,29 @@ export function linesFrom<T extends { at: number }>(
 export const inOrder = <T extends { state: JobState }>(all: readonly T[]): T[] =>
   [...all].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
 
+/**
+ * The conductors with every part whose worker has no program yet as one that waits: nothing of it
+ * runs. The same array when there is none.
+ */
+export function unplaced(orchestras: readonly Orchestra[]): readonly Orchestra[] {
+  const queued = new Set(orchestras.filter((one) => one.queued && !asks(one)).map(({ id }) => id));
+  const stuck = (job: OrchestraJob) => job.state === 'run' && queued.has(job.to ?? '');
+  if (!orchestras.some((one) => one.jobs.some(stuck))) return orchestras;
+  return orchestras.map((one) => {
+    if (!one.jobs.some(stuck)) return one;
+    const jobs = one.jobs.map((job): OrchestraJob => {
+      if (!stuck(job)) return job;
+      return { ...job, state: 'wait', waits: job.waits ?? NO_PROGRAM };
+    });
+    return { ...one, jobs };
+  });
+}
+
 /** The work each conductor gave, what needs the user first and what is over last. */
 export function taskGroups(orchestras: readonly Orchestra[], seeing: Seeing = {}): TaskGroup[] {
-  const byId = new Map(orchestras.map((one) => [one.id, one]));
-  return orchestras
+  const placed = unplaced(orchestras);
+  const byId = new Map(placed.map((one) => [one.id, one]));
+  return placed
     .filter((one) => one.role !== 'worker' && one.jobs.length > 0)
     .map((one) => {
       const given = one.jobs.map((job) => taskOf(job, one, byId.get(job.to ?? ''), seeing));

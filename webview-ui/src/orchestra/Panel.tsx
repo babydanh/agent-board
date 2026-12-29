@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -17,6 +18,7 @@ import type {
 } from '../../../core/src/orchestra.js';
 import { BOLD, plain } from '../company/canvas/plain.js';
 import { Talk } from '../company/canvas/Talk.js';
+import { unplaced } from '../company/canvas/tasks.js';
 import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
 import { draftKey } from './client.js';
@@ -394,7 +396,14 @@ interface PanelProps {
   actions?: ReactNode;
 }
 
-export function Panel({ orchestra: o, job, onOpen, onClose, watch, actions }: PanelProps) {
+export function Panel({ orchestra, job: picked, onOpen, onClose, watch, actions }: PanelProps) {
+  const all = useOrchestra((s) => s.orchestras);
+  // A part whose worker has no program yet waits, here as on the canvas.
+  const o = useMemo(
+    () => unplaced(all).find((one) => one.id === orchestra.id) ?? orchestra,
+    [all, orchestra],
+  );
+  const job = picked && (o.jobs.find((one) => one.id === picked.id) ?? picked);
   const close = useRef<HTMLButtonElement>(null);
   const key = `${o.id}/${job?.id ?? ''}`;
   useEffect(() => close.current?.focus({ preventScroll: true }), [key]);

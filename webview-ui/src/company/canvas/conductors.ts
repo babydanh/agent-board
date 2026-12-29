@@ -4,6 +4,7 @@ import type { Orchestra } from '../../../../core/src/orchestra.js';
 import { OrchestraClient } from '../../orchestra/client.js';
 import type { PanelTarget } from '../../orchestra/hooks.js';
 import { serverToken } from '../../transport/serverToken.js';
+import { unplaced } from './tasks.js';
 
 /** What the conductors' pane shows: all of them, one of them, or one job. */
 export type ConductorTarget = 'all' | PanelTarget;
@@ -54,5 +55,6 @@ export function useConductors() {
   }, [client]);
   // Only the list: a line of an open log must not draw the whole frame again.
   const all = useSyncExternalStore(client.subscribe, () => client.getState().orchestras);
-  return { client, available, orchestras: available ? all : NOBODY };
+  const shown = useMemo(() => unplaced(all), [all]);
+  return { client, available, orchestras: available ? shown : NOBODY };
 }
