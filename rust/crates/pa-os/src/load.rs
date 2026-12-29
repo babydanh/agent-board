@@ -22,6 +22,7 @@ pub fn processor_times() -> Option<(u64, u64)> {
     (read != 0).then(|| (ticks(idle), ticks(kernel) + ticks(user)))
 }
 
+/// Not measured here.
 #[cfg(not(windows))]
 #[must_use]
 pub fn processor_times() -> Option<(u64, u64)> {
@@ -50,6 +51,7 @@ pub fn give_way(pid: u32) {
     unsafe { SetPriorityClass(process.as_raw_handle(), BELOW_NORMAL_PRIORITY_CLASS) };
 }
 
+/// Nothing to do here.
 #[cfg(not(windows))]
 pub fn give_way(_pid: u32) {}
 
