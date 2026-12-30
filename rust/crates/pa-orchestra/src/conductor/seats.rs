@@ -134,10 +134,13 @@ impl Conductor {
     }
 
     fn holds_place(&self) -> bool {
-        let there = |p: &super::Process| {
-            !p.asks_there && (p.busy || p.shown == super::screen::Shown::Hidden)
-        };
-        self.is_worker() && self.process.as_ref().is_some_and(there) && self.asks.is_empty()
+        let there = |p: &super::Process| p.busy || p.shown == super::screen::Shown::Hidden;
+        self.is_worker() && self.process.as_ref().is_some_and(there) && !self.waits_for_user()
+    }
+
+    /// Its program stands still until the user answers, here or in its own screen.
+    pub(super) fn waits_for_user(&self) -> bool {
+        !self.asks.is_empty() || self.process.as_ref().is_some_and(|p| p.asks_there)
     }
 
     /// Whether its program may be started now.

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{Service, State, lock};
+use super::{Service, State, across, lock};
 use crate::conductor::{Conductor, Worktree};
 use crate::git;
 use crate::job::clip;
@@ -160,6 +160,17 @@ fn work(
     Ok(())
 }
 
+/// The parts of another project that are not over, and why each that waits does.
+fn open_parts(one: &Conductor) -> String {
+    let jobs = one.view().jobs;
+    let open = |job: &&Job| job.state.is_active() || job.state == JobState::Wait;
+    let line = |job: &Job| {
+        let why = why(job, &jobs).map_or_else(String::new, |why| format!(", {why}"));
+        format!("- Phần \"{}\": {}{why}\n", job.title, job_word(job.state))
+    };
+    jobs.iter().filter(open).map(line).collect()
+}
+
 fn told(out: &mut String, project: &Conductor, crew: &[&Conductor]) -> std::fmt::Result {
     let one = &project.view();
     writeln!(out, "\n## {} ({})\n", one.name, state_word(one.state))?;
@@ -193,6 +204,14 @@ impl Service {
         }
         if out.is_empty() {
             "Chưa giao phần nào".clone_into(&mut out);
+        }
+        // A worker has no others to look at.
+        if state
+            .conductors
+            .iter()
+            .any(|c| c.id() == id && !c.is_worker())
+        {
+            let _ = across::told(&mut out, &state, id, open_parts);
         }
         out
     }

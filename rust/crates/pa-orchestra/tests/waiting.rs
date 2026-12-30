@@ -240,12 +240,12 @@ fn every_part_that_waits_says_for_what() {
         why,
         [
             "",
-            "việc nặng «Cả test» của Web đang chờ người dùng trả lời",
+            "",
             "w3 còn phần ở máy danh3",
             "w4 đang bận việc khác",
             "chờ chỗ: máy đang đầy, vừa bật một thợ khác, hoặc đã đủ số thợ bạn đặt",
             "w5 còn «Chỗ» đang chờ chỗ",
-            "việc nặng «Cả test» của Web đang chờ người dùng trả lời",
+            "chờ lượt việc nặng, sau «Build» của Web",
             "sau «Nặng sau» của w7",
             "sau «Cả test»",
             "chờ chỗ ở danh4",
@@ -704,4 +704,25 @@ fn without_a_limit_a_queue_starts_one_after_the_other() {
     assert_eq!(seat_held(&mut all, u32::MAX, true, 2_000), [], "full");
     assert_eq!(seat_held(&mut all, u32::MAX, false, 60_000).len(), 1);
     assert_eq!(seat_held(&mut all, u32::MAX, false, 120_000).len(), 1);
+}
+
+/// TC-WAIT-26: one that stands still for the user's answer uses no computer; at night it would keep
+/// the turn of every project until the morning.
+#[test]
+fn heavy_work_that_waits_for_the_user_leaves_its_turn_to_others() {
+    let mut asking = at_work("w1", &json!({ "heavy": true, "since": 1 }));
+    let heavy = json!({ "heavy": true, "since": 5 });
+    let others = || [given("w2", &heavy), without_a_place("w3", &heavy)];
+    let [boxed, seatless] = others();
+    let mut all = vec![asking, boxed, seatless];
+    assert!(heavy_waits(&all, 1), "it works");
+    assert_eq!(seated(&mut all, 3), [""; 0]);
+    let ask = json!({ "type": "control_request", "request_id": "r1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "u1",
+        "input": { "command": "git push" } } });
+    asking = all.remove(0);
+    feed(&mut asking, 1, &ask, 2);
+    all.insert(0, asking);
+    assert!(!heavy_waits(&all, 1));
+    assert_eq!(seated(&mut all, 3), ["w3"]);
 }

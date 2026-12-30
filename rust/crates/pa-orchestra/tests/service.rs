@@ -3337,3 +3337,53 @@ async fn a_plan_that_runs_already_is_not_asked_for_again() {
     assert_eq!(states(&lab.service.orchestras(), "o1").len(), 3);
     lab.end().await;
 }
+
+/// TC-TALK-01: projects see each other and write to each other, and what one writes is no word of
+/// the user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_sees_the_others_and_writes_to_one_by_its_name() {
+    let lab = Lab::new(LONG).await;
+    let other = lab.root.join("kho");
+    std::fs::create_dir_all(&other).unwrap();
+    lab.run(Command::Create {
+        name: "Kho hàng".to_owned(),
+        folder: other.to_string_lossy().into_owned(),
+        engine: None,
+        account: None,
+        machine: None,
+        model: None,
+        mode: None,
+    })
+    .await
+    .unwrap();
+    let all = lab.service.orchestras();
+    let second = all.iter().find(|o| o.name == "Kho hàng").unwrap();
+    let id = second.id.clone();
+    let seen = lab.service.work_of("o1");
+    assert!(seen.contains("Kho hàng"), "{seen}");
+    assert!(!seen.contains("Cáo"), "not itself: {seen}");
+
+    let post = |to: &str, text: &str| lab.service.post("o1", "nhạc trưởng", to, text);
+    assert!(post("Không có", "chào").is_err());
+    assert!(post("Cáo", "chào").is_err(), "not to itself");
+    let child = lab.service.post("o1", "Một con", "Kho hàng", "chào");
+    assert!(child.is_err(), "only the project itself speaks for it");
+    post("kho hàng", "Nhường máy giúp mình").unwrap();
+    let all = lab
+        .all("the message in the other project", |all| {
+            let one = all.iter().find(|o| o.id == id).unwrap();
+            one.chat.iter().any(|item| {
+                matches!(&item.body, ChatBody::User { text }
+                    if text.contains("Nhường máy giúp mình") && text.contains("Cáo"))
+            })
+        })
+        .await;
+    let sender = all.iter().find(|o| o.id == "o1").unwrap();
+    assert_eq!(sender.talk.len(), 1);
+    assert!(sender.talk[0].delivered);
+    // It cannot go on for ever: each message is a turn of the other.
+    post("Kho hàng", "hai").unwrap();
+    post("Kho hàng", "ba").unwrap();
+    assert!(post("Kho hàng", "bốn").is_err());
+    lab.end().await;
+}

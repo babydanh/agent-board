@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
+mod across;
 mod beside;
 mod crew;
 mod desk;
@@ -647,6 +648,10 @@ impl Service {
         to: &str,
         text: &str,
     ) -> Result<(), String> {
+        let own = lock(&self.state).find(id).is_some_and(|c| c.has_part(to));
+        if !own {
+            return self.post_across(id, from, to, text);
+        }
         let mut taken = Ok(());
         self.with(id, |conductor, now| {
             taken = conductor.post(from, to, text, now).map_err(str::to_owned);

@@ -240,12 +240,7 @@ fn heavy_now(all: &[Conductor]) -> Option<String> {
     let one = all.iter().find(|one| one.runs_heavy())?;
     let mut jobs = one.doing.iter().flat_map(Work::jobs);
     let (what, whose) = named(all, jobs.find(|work| work.heavy)?)?;
-    let asks = !one.asks.is_empty() || one.process.as_ref().is_some_and(|p| p.asks_there);
-    Some(if asks {
-        format!("việc nặng «{what}» của {whose} đang chờ người dùng trả lời")
-    } else {
-        format!("máy đang chạy việc nặng «{what}» của {whose}")
-    })
+    Some(format!("máy đang chạy việc nặng «{what}» của {whose}"))
 }
 
 /// Why the work `all[at]` holds has no program yet; `None` when it has one.
@@ -547,9 +542,10 @@ impl Conductor {
         self.is_worker() && jobs.any(|work| work.heavy)
     }
 
-    /// Heavy work runs in its program now. A project only hands its on.
+    /// Heavy work runs in its program now. A project only hands its on, and one that waits for the
+    /// user uses no computer: it would keep the turn of all others until they are back.
     pub(super) fn runs_heavy(&self) -> bool {
-        self.has_heavy() && !self.lacks_program()
+        self.has_heavy() && !self.lacks_program() && !self.waits_for_user()
     }
 
     /// Whether the next work in its box could start, as far as it goes by itself.
