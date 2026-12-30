@@ -110,6 +110,7 @@ pub struct Session {
     /// This terminal's calls to the slice, run one at a time in the order they were made
     /// (Node sends them synchronously; a task per call could reorder keystrokes).
     jobs: OnceLock<mpsc::UnboundedSender<Job>>,
+    error: OnceLock<String>,
 }
 
 /// One call to the slice, not started until its turn.
@@ -149,6 +150,7 @@ impl Session {
             state: Mutex::default(),
             owner,
             jobs: OnceLock::new(),
+            error: OnceLock::new(),
         }
     }
 
@@ -161,6 +163,18 @@ impl Session {
     #[must_use]
     pub fn pid(&self) -> u32 {
         self.pid.load(Ordering::Relaxed)
+    }
+
+    /// Why the terminal failed; set before its exit is told, `None` when nothing failed.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.get().map(String::as_str)
+    }
+
+    /// Ends the handle with what failed it.
+    fn failed(&self, error: &str, code: i64) {
+        let _ = self.error.set(error.to_owned());
+        self.exited(code);
     }
 
     /// The current geometry.
@@ -448,8 +462,10 @@ impl Terminals {
                             "[Pixel Agents] Terminal: agent {} ended: {error}",
                             session.id
                         );
+                        session.failed(error, exit_code(params));
+                    } else {
+                        session.exited(exit_code(params));
                     }
-                    session.exited(exit_code(params));
                 }
             }),
         );
@@ -596,7 +612,7 @@ impl Terminals {
                         "[Pixel Agents] Terminal: agent {} spawn failed: {error}",
                         created.id
                     );
-                    created.exited(SPAWN_FAILED_EXIT);
+                    created.failed(&error.to_string(), SPAWN_FAILED_EXIT);
                 }
             }
         }));

@@ -137,6 +137,10 @@ impl Screen for Seen {
         self.code.load(Ordering::Acquire)
     }
 
+    fn error(&self) -> String {
+        self.session.error().unwrap_or_default().to_owned()
+    }
+
     fn close(&self) {
         self.session.dispose();
     }
@@ -657,6 +661,35 @@ mod tests {
         }
         assert!(screen.has_ended());
         assert_eq!(screen.code(), 3);
+        service.shutdown().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// TC-SCREEN-34: the code alone does not say what to mend.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_that_cannot_start_says_why() {
+        let (root, service, shells) = conductors().await;
+        // Windows takes no command line that long; elsewhere the program is not there at all.
+        let (program, words) = if cfg!(windows) {
+            ("cmd.exe", "os error 206")
+        } else {
+            ("no-such-program-pa", "no-such-program-pa")
+        };
+        let start = screen::Start {
+            program: program.to_owned(),
+            args: vec!["x".repeat(40_000)],
+            folder: root.to_string_lossy().into_owned(),
+            env: Vec::new(),
+        };
+        let screen = Screens::open(&shells, "o1", start).await.unwrap();
+        for _ in 0..200 {
+            if screen.has_ended() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(screen.has_ended());
+        assert!(screen.error().contains(words), "{:?}", screen.error());
         service.shutdown().await;
         let _ = std::fs::remove_dir_all(root);
     }

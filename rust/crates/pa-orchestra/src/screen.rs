@@ -73,6 +73,10 @@ pub trait Screen: Send + Sync {
     fn code(&self) -> i64 {
         0
     }
+    /// Why its terminal failed, in the words of what failed it; empty when nothing did.
+    fn error(&self) -> String {
+        String::new()
+    }
     /// Ends its program.
     fn close(&self);
 }
@@ -324,7 +328,7 @@ pub(crate) async fn follow(
         follower = back;
         events.iter().for_each(tell);
         if ended {
-            return on_event(Event::Exited(&why_ended(screen.code())));
+            return on_event(Event::Exited(&why_ended(screen.code(), &screen.error())));
         }
         looks += 1;
         if !shown && (follower.is_ready() || looks > SHOW_AFTER) {
@@ -353,11 +357,11 @@ pub(crate) async fn follow(
 }
 
 /// The user sees no more of it than this: its terminal is gone.
-fn why_ended(code: i64) -> String {
-    if code == 0 {
-        String::new()
-    } else {
-        format!("cmd tắt với mã {code}")
+fn why_ended(code: i64, error: &str) -> String {
+    match (code, error) {
+        (0, "") => String::new(),
+        (_, "") => format!("cmd tắt với mã {code}"),
+        _ => format!("cmd tắt với mã {code}: {error}"),
     }
 }
 
@@ -382,3 +386,17 @@ async fn leave(screen: &dyn Screen) {
 #[cfg(test)]
 #[path = "screen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod why_tests {
+    use super::why_ended;
+
+    /// TC-SCREEN-34: the line the user reads says what failed, not only that something did.
+    #[test]
+    fn the_reason_of_the_terminal_is_said_with_its_code() {
+        assert_eq!(why_ended(0, ""), "");
+        assert_eq!(why_ended(3, ""), "cmd tắt với mã 3");
+        let long = "spawn failed (os error 206)";
+        assert_eq!(why_ended(1, long), format!("cmd tắt với mã 1: {long}"));
+    }
+}
