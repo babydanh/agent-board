@@ -979,6 +979,40 @@
 .cv-tile-tools .cv-tile-opens {
   white-space: nowrap;
 }
+.cv-tile-views {
+  display: flex;
+  margin-right: 4px;
+  border-radius: 6px;
+  background: var(--color-well);
+}
+.cv-tile-views button[aria-pressed='true'] {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+/* Above the cover, so it is pressed also in a tile nobody types in. */
+.cv-tile-end {
+  position: absolute;
+  right: 14px;
+  bottom: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  cursor: pointer;
+  border: 1px solid var(--color-hairline);
+  border-radius: 15px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: 13px;
+}
+.cv-tile-end[data-fresh='true'] {
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 600;
+}
 .cv-tile :is([data-tone='job-run'], [data-tone='busy']) {
   color: var(--color-accent);
 }

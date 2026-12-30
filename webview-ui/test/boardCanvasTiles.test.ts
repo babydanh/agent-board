@@ -420,6 +420,24 @@ describe('what a terminal shows', () => {
     ];
     for (const one of without) expect(one).not.toMatch(/title="Bấm để mở cmd/);
   });
+  it('TC-VIEW-01 goes between the text and the cmd with two tabs, where there is a cmd', () => {
+    const lead = conductor({ role: 'lead' });
+    const at = (one: Orchestra, live = false, readOnly = false) =>
+      show(one, undefined, readOnly, false, false, live);
+    const tab = (name: string, on: boolean) =>
+      new RegExp(`<button[^>]*aria-pressed="${on}"[^>]*>${name}</button>`);
+    expect(at(lead)).toMatch(tab('Chữ', true));
+    expect(at(lead)).toMatch(tab('Cmd', false));
+    const open = at(conductor({ role: 'lead', screen: true }), true);
+    expect(open).toMatch(tab('Chữ', false));
+    expect(open).toMatch(tab('Cmd', true));
+    const without = [
+      show(conductor(), 'j1'),
+      at(lead, false, true),
+      at(conductor({ role: 'lead', engine: 'omp' })),
+    ];
+    for (const one of without) expect(one).not.toContain('>Cmd</button>');
+  });
   it('TC-SCREEN-03 says that Claude Code asks there when one looks elsewhere', () => {
     const asking = conductor({ role: 'lead', screen: true, state: 'asking' });
     expect(show(asking)).toContain('Đang hỏi trong cmd');

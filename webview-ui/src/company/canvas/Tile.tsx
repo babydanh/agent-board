@@ -59,6 +59,7 @@ import {
 } from './tasks.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
+import { ToEnd } from './ToEnd.js';
 import { TraceOutput } from './TraceOutput.js';
 import { commandOf, readResult } from './traceRows.js';
 
@@ -457,6 +458,8 @@ function useScreen(orchestra: Orchestra, live: boolean) {
   const draft = useOrchestra((state) => state.drafts[draftKey(id)]?.text ?? '');
   const [asked, setAsked] = useState(false);
   const [refused, setRefused] = useState('');
+  /** The user chose the text: the cmd goes on behind it, and writing does not bring it up. */
+  const [reads, setReads] = useState(false);
   useEffect(() => {
     if (!live) return;
     return () => {
@@ -474,10 +477,14 @@ function useScreen(orchestra: Orchestra, live: boolean) {
     setAsked(false);
     void client.send({ type: 'screen', id, on: false });
   };
+  const show = (what: 'text' | 'cmd') => {
+    setReads(what === 'text');
+    if (what === 'cmd') void ask();
+  };
   // What is being written in the box is finished there.
-  const seen = live && orchestra.screen === true && draft === '';
-  const opening = live && asked && !orchestra.screen && !orchestra.error;
-  return { seen, opening, refused, ask, leave };
+  const seen = live && orchestra.screen === true && draft === '' && !reads;
+  const opening = live && !reads && asked && !orchestra.screen && !orchestra.error;
+  return { seen, opening, refused, reads, ask, leave, show };
 }
 
 /** A worker on its way out, and how it is sent there and taken back. */
@@ -718,6 +725,14 @@ export const Tile = memo(function Tile(props: Props) {
   const atWork = orchestra.state === 'running' || orchestra.state === 'asking';
   const said = trouble || screen.refused || (goes && leave.error);
   const inCmd = screen.seen || screen.opening;
+  const text = useRef<HTMLDivElement>(null);
+  const logged = useOrchestra((state) =>
+    job ? state.logs[draftKey(orchestra.id, job.id)]?.lines.at(-1)?.seq : undefined,
+  );
+  const spoken = job ? undefined : orchestra.chat.at(-1);
+  const latest = job
+    ? `${logged ?? job.tail.at(-1) ?? ''}`
+    : `${spoken?.id} ${orchestra.steps?.at(-1)?.seq}`;
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Large, it is there to be worked in.
   useEffect(() => {
@@ -749,7 +764,7 @@ export const Tile = memo(function Tile(props: Props) {
       onFocus={(event) => {
         if (!event.target.matches(TYPES_IN)) return;
         onLive();
-        if (hasScreen) void screen.ask();
+        if (hasScreen && !screen.reads) void screen.ask();
       }}
       data-screen={screen.seen}
       aria-label={[main, aside, orchestra.role === 'worker' ? mark.words : face.stateLabel]
@@ -827,6 +842,23 @@ export const Tile = memo(function Tile(props: Props) {
             <button type="button" aria-expanded={face.branch.open} onClick={onToggle}>
               {face.branch.count} thợ
             </button>
+          )}
+          {hasScreen && !folded && (
+            <span className="cv-tile-views" role="group" aria-label="Xem">
+              <button type="button" aria-pressed={!inCmd} onClick={() => screen.show('text')}>
+                Chữ
+              </button>
+              <button
+                type="button"
+                aria-pressed={inCmd}
+                onClick={() => {
+                  onLive();
+                  screen.show('cmd');
+                }}
+              >
+                Cmd
+              </button>
+            </span>
           )}
           {hasScreen && !directs && !folded && inCmd && (
             <button type="button" className="cv-tile-opens" onClick={screen.leave}>
@@ -910,12 +942,13 @@ export const Tile = memo(function Tile(props: Props) {
             ) : (
               // Newest at the bottom, and it stays there as lines come. Not read out: many print.
               <div
+                ref={text}
                 className="cv-tile-text"
                 role="log"
                 aria-live="off"
                 aria-label={`Chữ của ${face.name}`}
                 title={
-                  !hasScreen
+                  !hasScreen || screen.reads
                     ? undefined
                     : orchestra.state === 'running'
                       ? `${OPENS} khi xong lượt`
@@ -925,7 +958,10 @@ export const Tile = memo(function Tile(props: Props) {
                 onClick={(event) => {
                   // What is pressed or marked in it keeps the caret.
                   if ((event.target as Element).closest(OWN_PRESS)) return;
-                  if (!job && window.getSelection()?.isCollapsed !== false) type();
+                  if (job || window.getSelection()?.isCollapsed === false) return;
+                  // The answer is given there, also by one who chose to read here.
+                  if (asksThere) screen.show('cmd');
+                  type();
                 }}
               >
                 <div>
@@ -957,6 +993,7 @@ export const Tile = memo(function Tile(props: Props) {
                 </div>
               </div>
             )}
+            {!screen.seen && <ToEnd text={text} latest={latest} />}
             {/* Over a tile nobody types in: it is dragged by its text and does not mark it. */}
             <div className="cv-tile-cover" />
           </div>
